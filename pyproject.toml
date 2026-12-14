@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "arena360"
+version = "0.1.0"
+description = "스튜디오 스테레오 믹스 → 15,000석 아레나 중앙 좌석 바이노럴 라이브 음원"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "scipy>=1.10", "soundfile>=0.12", "pyloudnorm>=0.1.1"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+arena360 = "arena360.__main__:main"
+
+[tool.setuptools]
+packages = ["arena360"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
