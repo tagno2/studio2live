@@ -1,0 +1,118 @@
+"""전체 파이프라인: PA 처리 → 공연장 음향 → 관객 → 바이노럴 → 마스터링.
+
+계산 순서 메모: 앰비소닉 디코딩은 선형이므로, 곡 전체를 16채널로 만든 뒤 디코딩하는 대신
+공연장 앰비소닉 IR을 먼저 바이노럴로 디코딩(BRIR)하고 곡을 거기에 컨볼루션한다.
+결과는 수학적으로 같고 메모리는 8배 적게 든다 (4분 곡 기준 16채널 float64 ≈ 1.5 GB 절약).
+"""
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy import signal
+from scipy.ndimage import uniform_filter1d
+
+from . import binaural
+from .ambisonics import n_channels
+from .crowd import build_crowd
+from .dsp import FS, undb
+from .master import lufs, master, true_peak_db
+from .pa import pa_process
+from .venue import Venue, load_venue
+
+
+@dataclass
+class Options:
+    rt60: float = 2.3          # 500 Hz 만석 RT60 목표 (s). 계획 범위 2.0~2.7
+    wet: float = 1.0           # 반사·잔향 레벨 배율
+    width: float = 0.75        # PA 스테레오 폭 (1 = 원본)
+    crowd: bool = True
+    crowd_db: float = -6.0     # 곡 끝 환호 레벨 (곡 RMS 대비 dB)
+    crowd_file: str | None = None
+    pre: float = 4.0           # 곡 시작 전 관객 환호 구간 (s)
+    post: float = 8.0          # 곡 끝 후 잔향·환호 구간 (s)
+    lufs: float = -14.0
+    true_peak: float = -1.0
+    ir_file: str | None = None  # 외부 AmbiX IR (지정 시 시뮬레이션 대신)
+    venue_overrides: dict = field(default_factory=dict)
+    seed: int = 7
+
+
+def _last_active(x, floor_db=-50.0):
+    env = uniform_filter1d(np.max(np.abs(x), axis=0), int(0.05 * FS))
+    idx = np.where(env > env.max() * undb(floor_db))[0]
+    return int(idx[-1]) if idx.size else x.shape[1]
+
+
+def render(mix, opt: Options, log=print):
+    """스테레오 믹스 (2, N) @48k → 바이노럴 마스터 (2, M), 보고용 dict."""
+    rng = np.random.default_rng(opt.seed)
+    venue = Venue(load_venue(opt.venue_overrides), rt60_500=opt.rt60)
+    C = n_channels(venue.order)
+    log(f"[공연장] {venue.cfg['name']} | 체적 {venue.V / 1000:.0f}k m³ | RT60 500Hz {venue.rt[3]:.2f}s"
+        f" | 좌석 {venue.cfg['seat']}")
+
+    # 1) 라이브 PA 처리
+    pa = pa_process(mix, width=opt.width)
+    N = pa.shape[1]
+
+    # 2) 공연장 음향: PA L/R → 중앙 좌석 3차 앰비소닉 IR
+    if opt.ir_file:
+        from .dsp import load_any
+        ir = load_any(opt.ir_file)
+        ir = np.vstack([ir, np.zeros((max(0, C - ir.shape[0]), ir.shape[1]))])[:C]
+        irs, delays = [ir, ir], [0, 0]
+        log(f"[IR] 외부 앰비소닉 IR 사용: {opt.ir_file}")
+    else:
+        irs, delays = venue.pa_irs(rng, wet=opt.wet)
+        for name, key in (("PA L", "pa_left"), ("PA R", "pa_right")):
+            az, el, r = venue.to_listener(np.array(venue.cfg[key]))
+            log(f"[음원] {name}: 방위 {np.rad2deg(az):+.0f}°, 고각 {np.rad2deg(el):+.0f}°, 거리 {r:.1f} m")
+    d0 = max(0, min(delays) - int(0.005 * FS))       # 공통 선행 무음 제거 (5 ms 남김)
+    irs = [ir[:, d0:] for ir in irs]
+    direct = min(delays) - d0
+
+    # 4) 바이노럴: IR을 먼저 디코딩 (위 메모 참고)
+    brirs = [binaural.decode(ir, venue.order) for ir in irs]
+
+    pre, post = int(opt.pre * FS), int(opt.post * FS)
+    total = pre + N + post
+    out = np.zeros((2, total))
+    for s in range(2):
+        y = signal.oaconvolve(pa[s][None, :], brirs[s], axes=1)
+        m = min(y.shape[1], total - pre)
+        out[:, pre: pre + m] += y[:, :m]
+    song_start = pre + direct
+    song_end = min(pre + direct + _last_active(pa), total)
+    song_rms = np.sqrt(np.mean(out[:, song_start:song_end] ** 2))
+
+    # 3) 관객 (앰비소닉으로 배치 → 같은 디코더로 바이노럴)
+    if opt.crowd:
+        rec = None
+        if opt.crowd_file:
+            from .dsp import load_any
+            rec = load_any(opt.crowd_file)
+            log(f"[관객] 녹음 사용: {opt.crowd_file}")
+        segs = build_crowd(total, song_start, song_end, venue, rng, recording=rec)
+        dec = [(a, binaural.decode(s, venue.order)) for a, s in segs]
+        ref = next((b for a, b in dec if a == song_end), dec[-1][1] if dec else None)
+        if ref is not None:
+            ref_rms = np.sqrt(np.mean(ref[:, : 5 * FS] ** 2)) + 1e-12
+            k = song_rms * undb(opt.crowd_db) / ref_rms
+            for a, b in dec:
+                m = min(b.shape[1], total - a)
+                out[:, a: a + m] += b[:, :m] * k
+
+    fade = min(FS, total)
+    out[:, -fade:] *= np.linspace(1, 0, fade)[None, :]
+
+    # 5) 마스터링
+    y = master(out, opt.lufs, opt.true_peak)
+    rep = {
+        "rt60_500": float(venue.rt[3]),
+        "song_start_s": song_start / FS,
+        "song_end_s": song_end / FS,
+        "lufs": float(lufs(y)),
+        "true_peak_db": true_peak_db(y),
+        "seconds": y.shape[1] / FS,
+    }
+    log(f"[마스터] {rep['lufs']:.1f} LUFS, 트루피크 {rep['true_peak_db']:.2f} dBTP, 길이 {rep['seconds']:.1f}s")
+    return y, rep

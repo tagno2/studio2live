@@ -1,0 +1,47 @@
+# studio2live (arena360)
+
+밴드 스튜디오 스테레오 믹스 wav를 15,000석급 실내 아레나(KSPO돔급) 플로어 중앙 좌석에서 듣는
+라이브 음원으로 바꿔 헤드폰용 바이노럴 wav로 내보냅니다. 계획: [docs/plan.md](docs/plan.md)
+
+> 초안 단계입니다. 공연장은 실측이 아니라 시뮬레이션이고, HRTF는 단순 구형 머리 모델입니다.
+
+## 설치
+
+Python 3.10 이상.
+
+```bash
+pip install -e .[dev]
+```
+
+## 사용
+
+```bash
+python -m arena360 input.wav output.wav
+```
+
+| 옵션 | 기본 | 설명 |
+|---|---|---|
+| `--rt60` | 2.3 | 500 Hz 잔향 시간(초). 계획 범위 2.0~2.7 |
+| `--wet` | 1.0 | 반사·잔향 양. 보컬이 묻히면 낮춘다 |
+| `--width` | 0.75 | PA 스테레오 폭 (1 = 원본) |
+| `--pre` / `--post` | 4 / 8 | 곡 앞 환호 구간, 곡 뒤 잔향·환호 구간(초) |
+| `--crowd-db` | -6 | 곡 끝 환호 크기 (곡 RMS 대비 dB) |
+| `--no-crowd` | | 관객 소리 끄기 |
+| `--crowd-file` | | 환호·박수 녹음 wav (상업 이용이 확인된 소재만) |
+| `--lufs` / `--true-peak` | -14 / -1 | 마스터 기준 |
+| `--ir` | | 외부 AmbiX 공연장 IR (시뮬레이션 대신) |
+| `--venue` | | 공연장 설정 JSON (`arena360/venue.py`의 `DEFAULT_VENUE` 키 덮어쓰기) |
+| `--seed` | 7 | 같은 시드면 같은 결과 |
+
+합성 테스트 음원으로 바로 해 보기:
+
+```bash
+python -m arena360.testsignal mix.wav --seconds 12
+python -m arena360 mix.wav out.wav
+```
+
+## 테스트
+
+```bash
+python -m pytest -q
+```
