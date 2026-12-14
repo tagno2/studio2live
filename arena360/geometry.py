@@ -70,21 +70,28 @@ DEFAULT_ARENA = {
     "radius": 60.0,            # 외곽 벽 반지름 (공개값: 경간 120 m)
     "apex": 29.4,              # 지붕 정점 높이 (공개값)
     "eave": 23.0,              # 지붕 처마(외곽 링) 높이 (가정)
-    "floor_radius": 30.0,      # 플로어 반지름 (가정)
-    "barrier": 1.2,            # 플로어와 1층 사이 난간 높이
-    # 객석 단: [시작 반지름, 끝 반지름, 시작 높이, 끝 높이] (가정, 경사 약 30~40°)
-    "tiers": [[30.0, 47.0, 1.2, 12.0], [47.0, 58.0, 13.5, 22.0]],
+    # 아래 평면 치수는 KSPO돔 콘서트 좌석 배치도(2026 투어)를 외곽 지름 120 m로 축척해 잰 값
+    "floor_radius": 24.0,      # 플로어 반지름 (배치도: 1층 객석 안쪽 약 20~26 m)
+    # 무대 쪽 플로어 확장: 무대 축(-x)에서 ±a0° 안은 stage_floor_radius, a1°까지 부드럽게 줄어든다.
+    # 배치도에서 무대는 플로어 끝을 넘어 1층 객석 자리까지 들어가 있다.
+    "stage_floor_radius": 39.0,
+    "stage_floor_deg": [25.0, 40.0],
+    # 객석 단: [시작 반지름, 끝 반지름, 시작 높이, 끝 높이]. 첫 단 시작은 플로어 끝을 따른다.
+    "tiers": [[24.0, 46.0, 1.2, 12.0], [47.0, 58.0, 13.5, 22.0]],
     "segments": 48,            # 원주 분할 수
     "roof_rings": 8,           # 지붕 동심원 분할 수
-    # 무대 (엔드 스테이지, -x 끝): 데크 [x0, x1, 반폭 y, 높이]
-    "stage": [-27.0, -15.0, 8.0, 1.8],
+    # 무대 (엔드 스테이지, -x 끝): 데크 [x0, x1, 반폭 y, 높이]. 배치도: 중앙에서 25~36 m, 폭 약 22 m
+    "stage": [-36.0, -25.0, 11.0, 1.8],
     # 무대 뒤 스크린: 바닥에 수직으로 선 판 [뒷면 x, 앞면 x, 반폭 y, 높이] (가정)
-    "screen": [-27.4, -27.0, 12.0, 14.0],
+    # 폭은 무대 폭(22 m)과 같게, 높이는 처마(23 m) 바로 아래까지
+    "screen": [-36.4, -36.0, 11.0, 22.0],
     "stage_mask_deg": 55.0,    # 무대 뒤 ±이 각도 안의 객석은 판매하지 않음 → 빈 객석 재질
     "occupied": True,          # 만석이면 관객 재질, 아니면 빈 객석 재질
     "seat": [0.0, 0.0, 1.2],   # 청취 위치: 플로어 중앙 (확정 결정)
-    "pa_left": [-17.0, 13.0, 14.0],
-    "pa_right": [-17.0, -13.0, 14.0],
+    # PA 라인어레이: 무대 앞 모서리 바깥에 매단다. 좌표는 어레이 중심, 꼭대기 = z + 길이/2 = 22 m
+    "pa_left": [-26.0, 14.0, 16.0],
+    "pa_right": [-26.0, -14.0, 16.0],
+    "pa_length": 12.0,
 }
 
 
@@ -134,6 +141,29 @@ class Mesh:
         signed = np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])) / 6.0
         return float(-np.sum(signed))
 
+    def ray_hits(self, origin, direction, eps=1e-9):
+        """반직선과 만나는 면의 (거리, 면 번호) 배열 (Möller–Trumbore, 모든 면 한 번에)."""
+        t = self.tri
+        e1, e2 = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+        d = np.asarray(direction, float)
+        pv = np.cross(d, e2)
+        det = np.einsum("ij,ij->i", e1, pv)
+        ok = np.abs(det) > eps
+        inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+        tv = np.asarray(origin, float) - t[:, 0]
+        u = np.einsum("ij,ij->i", tv, pv) * inv
+        qv = np.cross(tv, e1)
+        v = (qv @ d) * inv
+        dist = np.einsum("ij,ij->i", e2, qv) * inv
+        hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (dist > eps)
+        idx = np.where(hit)[0]
+        return dist[idx], idx
+
+    def contains(self, p, direction=(0.3141, 0.2718, 0.9101)):
+        """점이 공기 영역 안인지: 반직선이 외피·물체 면을 홀수 번 지나면 안쪽."""
+        _, idx = self.ray_hits(p, np.asarray(direction) / np.linalg.norm(direction))
+        return len(idx) % 2 == 1
+
     def area_by_material(self):
         out = {}
         for m, a in zip(self.material, self.areas):
@@ -158,15 +188,34 @@ class Mesh:
             f.write("endsolid arena\n")
 
 
-def profile(cfg):
-    """외피 단면 꺾은선 [(r, z, 재질 종류)]. 각 구간의 재질은 시작점에 붙인다.
+def floor_radius_at(cfg, phi):
+    """방위 phi(라디안, +x = 0)에서 플로어 반지름. 무대 쪽(-x)은 넓어진다."""
+    fr = cfg["floor_radius"]
+    ext = cfg.get("stage_floor_radius", fr)
+    a0, a1 = np.deg2rad(cfg.get("stage_floor_deg", [0.0, 0.0]))
+    d = abs(np.angle(np.exp(1j * (phi - np.pi))))       # 무대 축에서 벌어진 각
+    if d <= a0:
+        w = 1.0
+    elif d >= a1:
+        w = 0.0
+    else:
+        w = 0.5 + 0.5 * np.cos(np.pi * (d - a0) / (a1 - a0))
+    return fr + w * (ext - fr)
+
+
+def profile(cfg, phi=0.0):
+    """방위 phi의 외피 단면 꺾은선 [(r, z, 재질 종류)]. 각 구간의 재질은 시작점에 붙인다.
 
     재질 종류: floor, seat, concrete, roof. 실제 재질 이름은 build_mesh가 정한다.
+    점 개수는 방위와 상관없이 같아서, 방위마다 단면을 바꿔도 메시가 닫힌다.
     """
     R, apex, eave = cfg["radius"], cfg["apex"], cfg["eave"]
-    pts = [(0.0, 0.0, "floor"), (cfg["floor_radius"], 0.0, "concrete")]
+    fr = floor_radius_at(cfg, phi)
+    pts = [(0.0, 0.0, "floor"), (fr, 0.0, "concrete")]
     z = 0.0
-    for r0, r1, z0, z1 in cfg["tiers"]:
+    tiers = [list(t) for t in cfg["tiers"]]
+    tiers[0][0] = fr
+    for r0, r1, z0, z1 in tiers:
         if z0 > z:
             pts.append((r0, z0, "seat"))      # 난간·단 사이 수직면은 앞 점의 concrete
         else:
@@ -227,15 +276,16 @@ def obstacles(cfg):
 def build_mesh(cfg=None):
     """단면을 z축 둘레로 회전시켜 닫힌 외피 메시를 만들고, 무대 상자를 더한다."""
     cfg = cfg or load_arena()
-    pts = profile(cfg)
     N = cfg["segments"]
     phis = 2 * np.pi * np.arange(N) / N
+    prof = [profile(cfg, ph) for ph in phis]
+    pts = prof[0]
     mask = np.deg2rad(cfg["stage_mask_deg"])
 
     verts, index = [], {}
 
     def vid(i, j):
-        r, z, _ = pts[i]
+        r, z, _ = prof[j % N][i]
         if r == 0.0:
             key = (i, 0)
         else:
@@ -243,15 +293,16 @@ def build_mesh(cfg=None):
         if key not in index:
             index[key] = len(verts)
             phi = phis[key[1]]
-            verts.append((r * np.cos(phi), r * np.sin(phi), z))
+            verts.append((r * np.cos(phi), r * np.sin(phi), z))  # 축 위 점은 phi와 무관
         return index[key]
 
     faces, mats, want = [], [], []
     for i in range(len(pts) - 1):
         kind = pts[i][2]
-        # 단면을 따라 걸을 때 공기는 항상 왼쪽: 2D 법선 (-dz, dr)
-        dr, dz = pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]
         for j in range(N):
+            # 단면을 따라 걸을 때 공기는 항상 왼쪽: 2D 법선 (-dz, dr)
+            pj = prof[j]
+            dr, dz = pj[i + 1][0] - pj[i][0], pj[i + 1][1] - pj[i][1]
             a, b = vid(i, j), vid(i, j + 1)
             c, d = vid(i + 1, j + 1), vid(i + 1, j)
             # 무대 뒤 판정: 세그먼트 중심 방위가 -x 축에서 ±mask 이내
@@ -348,7 +399,7 @@ def is_inside(cfg, p):
     r = float(np.hypot(x, y))
     if r >= cfg["radius"]:
         return False
-    pts = profile(cfg)
+    pts = profile(cfg, float(np.arctan2(y, x)))
     k = next(i for i, q in enumerate(pts) if q[2] == "roof")   # 외곽 벽 시작 전까지가 바닥면
     floor_z = _interp_profile([(q[0], q[1]) for q in pts[:k]], r)
     roof_z = _interp_profile([(q[0], q[1]) for q in pts[k:]], r)
@@ -364,11 +415,16 @@ def summary(cfg=None, rt60_500=2.3):
     mesh = build_mesh(cfg)
     areas = mesh.area_by_material()
     # 수용 인원 추정: 객석 수평 투영 0.5 m²/석, 스탠딩 플로어 2명/m²
-    seat_plan = 0.0
-    for r0, r1, _, _ in cfg["tiers"]:
-        seat_plan += np.pi * (r1 ** 2 - r0 ** 2)
-    seat_plan *= 1 - cfg["stage_mask_deg"] / 180.0
-    floor_plan = np.pi * cfg["floor_radius"] ** 2
+    M = 720
+    dphi = 2 * np.pi / M
+    seat_plan = floor_plan = 0.0
+    for ph in (np.arange(M) + 0.5) * dphi:
+        fr = floor_radius_at(cfg, ph)
+        floor_plan += 0.5 * fr ** 2 * dphi
+        if abs(np.angle(np.exp(1j * (ph - np.pi)))) < np.deg2rad(cfg["stage_mask_deg"]):
+            continue                      # 무대 뒤 미판매 구역
+        r0s = [fr] + [t[0] for t in cfg["tiers"][1:]]
+        seat_plan += sum(0.5 * (t[1] ** 2 - r0 ** 2) * dphi for t, r0 in zip(cfg["tiers"], r0s))
     for x0, x1, y0, y1, _, _ in obstacles(cfg):
         floor_plan -= (x1 - x0) * (y1 - y0)
     liner, rt, ok = calibrate_roof(mesh, rt60_500)
@@ -407,6 +463,7 @@ def section_svg(cfg, path, scale=8.0):
     colors = {"floor": "#c48", "seat": "#c48", "concrete": "#777", "roof": "#38c"}
     lines = []
     for side in (1, -1):
+        pts = profile(cfg, 0.0 if side == 1 else np.pi)
         for i in range(len(pts) - 1):
             (r0, z0, k), (r1, z1, _) = pts[i], pts[i + 1]
             if side == -1 and k == "seat":
@@ -435,6 +492,47 @@ def section_svg(cfg, path, scale=8.0):
         f.write(svg)
 
 
+def plan_svg(cfg, path, scale=6.0):
+    """평면도 SVG: 플로어 경계, 객석 단, 무대 뒤 미판매 구역, 무대·스크린·PA·청취 위치. 위쪽이 무대."""
+    R = cfg["radius"]
+    W = (2 * R + 10) * scale
+
+    def xy(x, y):          # 무대(-x)를 위로, 왼쪽(+y)을 화면 왼쪽으로
+        return (-y + R + 5) * scale, (x + R + 5) * scale
+
+    phis = np.linspace(0, 2 * np.pi, 361)
+
+    def ring(radii, col, width=2):
+        pts = " ".join("%.1f,%.1f" % xy(r * np.cos(p), r * np.sin(p)) for r, p in zip(radii, phis))
+        return f'<polyline points="{pts}" fill="none" stroke="{col}" stroke-width="{width}"/>'
+
+    out = [ring([floor_radius_at(cfg, p) for p in phis], "#c48", 3)]
+    for t in cfg["tiers"][1:]:
+        out.append(ring([t[0]] * len(phis), "#777"))
+    out.append(ring([cfg["tiers"][-1][1]] * len(phis), "#777"))
+    out.append(ring([R] * len(phis), "#38c", 3))
+    m = np.deg2rad(cfg["stage_mask_deg"])
+    for a in (np.pi - m, np.pi + m):
+        x0, y0 = xy(floor_radius_at(cfg, a) * np.cos(a), floor_radius_at(cfg, a) * np.sin(a))
+        x1, y1 = xy(R * np.cos(a), R * np.sin(a))
+        out.append(f'<line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x1:.1f}" y2="{y1:.1f}" '
+                   f'stroke="#bbb" stroke-width="2" stroke-dasharray="6 4"/>')
+    for (x0, x1, y0, y1, _, _), col in zip(obstacles(cfg), ("#a86", "#111")):
+        a, b = xy(x0, y1)
+        c, d = xy(x1, y0)
+        out.append(f'<rect x="{min(a, c):.1f}" y="{min(b, d):.1f}" width="{abs(c - a):.1f}" '
+                   f'height="{max(abs(d - b), 3):.1f}" fill="{col}"/>')
+    for key, col in (("pa_left", "#e60"), ("pa_right", "#e60"), ("seat", "#080")):
+        cx, cy = xy(cfg[key][0], cfg[key][1])
+        out.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="6" fill="{col}"/>')
+    legend = "분홍 플로어 경계 · 회색 객석 단 · 파랑 외곽 벽 · 점선 안 무대 뒤 미판매 · 갈색 무대 · 검정 스크린"
+    out.append(f'<text x="10" y="{W + 22:.0f}" font-size="14" font-family="sans-serif">{legend}</text>')
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W:.0f}" height="{W + 34:.0f}">'
+           f'<rect width="100%" height="100%" fill="white"/>' + "".join(out) + "</svg>")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(svg)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="arena360.geometry",
                                  description="원형 볼 아레나 메시 생성, 체적·면적·Eyring 잔향 요약")
@@ -442,6 +540,7 @@ def main(argv=None):
     ap.add_argument("--rt60", type=float, default=2.3, help="500 Hz 만석 RT60 목표 (s, 기본 2.3)")
     ap.add_argument("--stl", help="메시를 STL로 저장")
     ap.add_argument("--svg", help="단면 그림을 SVG로 저장")
+    ap.add_argument("--plan", help="평면도를 SVG로 저장")
     a = ap.parse_args(argv)
     cfg = load_arena(json.load(open(a.arena, encoding="utf-8")) if a.arena else None)
     s = summary(cfg, a.rt60)
@@ -452,6 +551,9 @@ def main(argv=None):
     if a.svg:
         section_svg(cfg, a.svg)
         print(f"[SVG] {a.svg}")
+    if a.plan:
+        plan_svg(cfg, a.plan)
+        print(f"[평면] {a.plan}")
 
 
 if __name__ == "__main__":

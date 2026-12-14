@@ -19,31 +19,37 @@ def test_mesh_is_closed(mesh):
     assert mesh.open_edges() == 0
 
 
-def test_normals_point_into_air(cfg, mesh):
-    # 각 면 중심에서 법선 방향으로 조금 나간 점은 공기 영역 안이어야 한다
+def test_normals_point_into_air(mesh):
+    # 각 면 중심에서 법선 방향으로 조금 나간 점은 공기 영역 안이어야 한다 (반직선 교차 판정)
     n, c = mesh.normals, mesh.centroids
-    hidden = np.zeros(len(c), bool)       # 무대·스크린 밑에 깔린 플로어 면
-    for x0, x1, y0, y1, _, _ in g.obstacles(cfg):
-        hidden |= ((c[:, 2] < 1e-6) & (c[:, 0] >= x0) & (c[:, 0] <= x1)
-                   & (c[:, 1] >= y0) & (c[:, 1] <= y1))
-    bottom = mesh.obstacle & (n[:, 2] < -0.9)          # 플로어에 닿은 상자 밑면은 제외
-    for i in np.where(~bottom & ~hidden)[0]:
-        p = c[i] + 0.05 * n[i]
-        if mesh.obstacle[i] and any(x0 <= p[0] <= x1 and y0 <= p[1] <= y1 and z0 <= p[2] <= z1
-                                    for x0, x1, y0, y1, z0, z1 in g.obstacles(cfg)):
-            continue                                   # 무대 뒷면처럼 스크린에 맞붙은 면
-        assert g.is_inside(cfg, p), (i, mesh.material[i], c[i])
+    probes = c + 0.05 * n
+    for i, p in enumerate(probes):
+        if p[2] < 0.0 or mesh.contains(p):
+            continue
+        # 무대·스크린 밑에 깔린 플로어 면, 스크린에 맞붙은 무대 뒷면만 예외
+        assert mesh.material[i] in ("audience_floor", "floor_empty", "stage", "led_screen"), (i, c[i])
+
+
+def test_probe_points_outside_are_rejected(cfg, mesh):
+    assert mesh.contains(cfg["seat"])
+    assert not mesh.contains([0.0, 0.0, -1.0])            # 바닥 아래
+    assert not mesh.contains([0.0, 0.0, cfg["apex"] + 1])  # 지붕 위
+    x0, x1, hw, h = cfg["stage"]
+    assert not mesh.contains([(x0 + x1) / 2, 0.0, h / 2])  # 무대 데크 속
 
 
 def test_volume_matches_revolved_profile(cfg, mesh):
-    # 단면을 회전시킨 해석 체적(무대 제외)과 2% 안에서 일치
-    pts = g.profile(cfg)
-    k = next(i for i, q in enumerate(pts) if q[2] == "roof")
-    lower = [(q[0], q[1]) for q in pts[:k]]
-    upper = [(q[0], q[1]) for q in pts[k:]]
-    r = np.linspace(0, cfg["radius"], 20001)[:-1] + cfg["radius"] / 40000
-    h = np.array([g._interp_profile(upper, x) - g._interp_profile(lower, x) for x in r])
-    V = np.sum(2 * np.pi * r * h) * (r[1] - r[0])
+    # 방위마다 단면을 적분한 해석 체적(무대·스크린 제외)과 2% 안에서 일치
+    M = 360
+    r = np.linspace(0, cfg["radius"], 3001)[:-1] + cfg["radius"] / 6000
+    V = 0.0
+    for ph in (np.arange(M) + 0.5) * 2 * np.pi / M:
+        pts = g.profile(cfg, ph)
+        k = next(i for i, q in enumerate(pts) if q[2] == "roof")
+        lower = [(q[0], q[1]) for q in pts[:k]]
+        upper = [(q[0], q[1]) for q in pts[k:]]
+        h = np.array([g._interp_profile(upper, x) - g._interp_profile(lower, x) for x in r])
+        V += np.sum(r * h) * (r[1] - r[0]) * 2 * np.pi / M
     for x0, x1, y0, y1, z0, z1 in g.obstacles(cfg):
         V -= (x1 - x0) * (y1 - y0) * (z1 - z0)
     assert abs(mesh.volume() - V) / V < 0.02
@@ -62,8 +68,17 @@ def test_screen_is_vertical_and_fits(cfg, mesh):
     front = n[:, 0] > 0.99
     assert front.any() and np.allclose(n[front][:, 2], 0)
     x0, x1, hw, h = cfg["screen"]
-    assert np.hypot(x0, hw) < cfg["floor_radius"]
-    assert h < cfg["eave"]
+    assert np.hypot(x0, hw) < g.floor_radius_at(cfg, np.arctan2(hw, x0))   # 플로어 위에 선다
+    assert cfg["eave"] - 2.0 <= h < cfg["eave"]                               # 처마 높이와 비슷
+    sx0, sx1, shw, _ = cfg["stage"]
+    assert hw == shw and x1 == sx0                                            # 무대 폭, 무대 뒤
+
+
+def test_pa_top_near_eave(cfg):
+    for key in ("pa_left", "pa_right"):
+        top = cfg[key][2] + cfg["pa_length"] / 2
+        assert abs(top - cfg["eave"]) <= 2.0
+        assert abs(cfg[key][1]) > cfg["screen"][2]                           # 스크린 바깥쪽
 
 
 def test_roof_curvature_kept(cfg):

@@ -46,10 +46,12 @@ python -m arena360 mix.wav out.wav
 재질별 면적과 Eyring 잔향을 계산합니다. 객석 단면·플로어 크기는 가정값이라 `--arena` JSON으로 바꿀 수 있습니다.
 
 ```bash
-python -m arena360.geometry --rt60 2.0 --stl arena.stl --svg section.svg
+python -m arena360.geometry --rt60 1.8 --stl arena.stl --svg section.svg --plan plan.svg
 ```
 
 ![단면](docs/arena_section.svg)
+
+![평면](docs/arena_plan.svg)
 
 ## 테스트
 
