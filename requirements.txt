@@ -1,0 +1,9 @@
+# Colab 등에서: git clone 후 저장소 폴더에서 `pip install -r requirements.txt`
+# 버전 하한은 pyproject.toml과 같다. 마지막 줄이 arena360 패키지 자체를 설치한다.
+numpy>=1.24
+scipy>=1.10
+soundfile>=0.12
+pyloudnorm>=0.1.1
+numba>=0.58
+pytest>=7
+-e .

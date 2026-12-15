@@ -13,6 +13,12 @@ Python 3.10 이상.
 pip install -e .[dev]
 ```
 
+또는 (Colab 등) 저장소 폴더에서:
+
+```bash
+pip install -r requirements.txt
+```
+
 ## 사용
 
 ```bash
@@ -21,7 +27,7 @@ python -m arena360 input.wav output.wav
 
 | 옵션 | 기본 | 설명 |
 |---|---|---|
-| `--rt60` | 2.3 | 500 Hz 잔향 시간(초). 계획 범위 2.0~2.7 |
+| `--rt60` | 2.0 | 500 Hz 만석 잔향 시간(초). 3D 아레나 모델이 낼 수 있는 최대는 약 2.1 s |
 | `--wet` | 1.0 | 반사·잔향 양. 보컬이 묻히면 낮춘다 |
 | `--width` | 0.75 | PA 스테레오 폭 (1 = 원본) |
 | `--pre` / `--post` | 4 / 8 | 곡 앞 환호 구간, 곡 뒤 잔향·환호 구간(초) |
@@ -59,6 +65,16 @@ python -m arena360.geometry --rt60 1.8 --stl arena.stl --svg section.svg --plan 
 ```bash
 python -m arena360.ism --rt60 1.8
 ```
+
+후기 잔향은 `arena360/raytrace.py`의 방향성 레이트레이싱(numba)으로 계산합니다. 레이트레이싱 RT60과
+Eyring 값을 비교하고, 목표 RT60에 맞는 지붕 라이너 비율을 찾으려면:
+
+```bash
+python -m arena360.raytrace --rays 200000 --rt60 2.0
+```
+
+`raytrace.arena_irs()`가 이미지 소스 초기 반사와 레이트레이싱 잔향을 합친 PA 좌우 3차 앰비소닉 IR을
+만듭니다. 아직 `python -m arena360` 렌더링에는 연결하지 않았습니다(4주차).
 
 ## 테스트
 

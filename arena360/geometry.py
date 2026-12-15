@@ -451,7 +451,7 @@ def is_inside(cfg, p):
     return floor_z < z < roof_z
 
 
-def summary(cfg=None, rt60_500=2.3):
+def summary(cfg=None, rt60_500=2.0):
     """형상 요약 dict: 체적, 재질별 면적, 추정 수용 인원, 보정 전·후 RT60."""
     cfg = cfg or load_arena()
     mesh = build_mesh(cfg)
@@ -580,7 +580,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="arena360.geometry",
                                  description="원형 볼 아레나 메시 생성, 체적·면적·Eyring 잔향 요약")
     ap.add_argument("--arena", help="형상 설정 JSON (DEFAULT_ARENA 키 덮어쓰기)")
-    ap.add_argument("--rt60", type=float, default=2.3, help="500 Hz 만석 RT60 목표 (s, 기본 2.3)")
+    ap.add_argument("--rt60", type=float, default=2.0, help="500 Hz 만석 RT60 목표 (s, 기본 2.0)")
     ap.add_argument("--stl", help="메시를 STL로 저장")
     ap.add_argument("--svg", help="단면 그림을 SVG로 저장")
     ap.add_argument("--plan", help="평면도를 SVG로 저장")
