@@ -24,7 +24,7 @@ class Options:
     rt60: float = 2.0          # 500 Hz 만석 RT60 목표 (s). 2026-12-15 결정으로 2.3 → 2.0
     wet: float = 1.0           # 반사·잔향 레벨 배율
     width: float = 0.75        # PA 스테레오 폭 (1 = 원본)
-    crowd: bool = True
+    crowd: bool = False        # 2026-12-15 사용자 결정: 합성 환호가 기계음처럼 들려 기본 꺼짐
     crowd_db: float = -6.0     # 곡 끝 환호 레벨 (곡 RMS 대비 dB)
     crowd_file: str | None = None
     pre: float = 4.0           # 곡 시작 전 관객 환호 구간 (s)

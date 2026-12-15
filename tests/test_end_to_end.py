@@ -51,7 +51,20 @@ def test_shoebox_venue_model_still_works(tmp_path):
     src, dst = tmp_path / "mix.wav", tmp_path / "out.wav"
     write_wav(src, band_mix(seconds=2.0))
     r = subprocess.run([sys.executable, "-m", "arena360", str(src), str(dst), "--pre", "1", "--post", "3",
-                        "--venue-model", "shoebox", "--no-crowd"], check=True, capture_output=True, text=True)
+                        "--venue-model", "shoebox"], check=True, capture_output=True, text=True)
     assert "3D 아레나" not in r.stdout
     y, _ = sf.read(dst)
     assert abs(lufs(y.T) - (-14.0)) <= 0.5
+
+
+def test_crowd_off_by_default(tmp_path):
+    # 2026-12-15 사용자 결정: 관객 기본 꺼짐. 곡 앞 구간은 0.5 s로 거의 무음이어야 한다
+    src, dst = tmp_path / "mix.wav", tmp_path / "out.wav"
+    write_wav(src, band_mix(seconds=2.0))
+    subprocess.run([sys.executable, "-m", "arena360", str(src), str(dst), "--venue-model", "shoebox"],
+                   check=True, capture_output=True)
+    y, _ = sf.read(dst)
+    y = y.T
+    assert abs(y.shape[1] / FS - 6.5) < 0.01            # pre 0.5 + 곡 2 + post 4
+    lead = y[:, : int(0.08 * FS)]                        # 직접음(약 120 ms) 도착 전
+    assert np.max(np.abs(lead)) < 1e-4
