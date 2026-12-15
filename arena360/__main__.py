@@ -35,6 +35,9 @@ def main(argv=None):
                     help="arena 레이트레이싱 광선 수, 음원 묶음당 (기본 100,000. 줄이면 빠르지만 잔향이 거칠다)")
     ap.add_argument("--arena", help="3D 형상 설정 JSON (geometry.DEFAULT_ARENA 키 덮어쓰기)")
     ap.add_argument("--venue", help="슈박스 공연장 설정 JSON (venue.DEFAULT_VENUE 키 덮어쓰기)")
+    ap.add_argument("--hrtf", default="ku100",
+                    help="HRTF: ku100 = Neumann KU100 더미헤드 실측 (기본, 처음 실행 때 내려받음, CC BY 3.0. "
+                         "못 받으면 sphere로 대신), sphere = 구형 머리 모델, 또는 SOFA 파일 경로")
     ap.add_argument("--seed", type=int, default=7, help="난수 시드 (같은 시드 = 같은 결과)")
     a = ap.parse_args(argv)
 
@@ -44,7 +47,7 @@ def main(argv=None):
     opt = Options(rt60=a.rt60, wet=a.wet, width=a.width, crowd=crowd, crowd_db=a.crowd_db,
                   crowd_file=a.crowd_file, pre=pre, post=post, lufs=a.lufs, true_peak=a.true_peak,
                   ir_file=a.ir, seed=a.seed, venue_model=a.venue_model, pa_model=a.pa_model,
-                  rays=a.rays,
+                  rays=a.rays, hrtf=a.hrtf,
                   arena_overrides=json.load(open(a.arena, encoding="utf-8")) if a.arena else {},
                   venue_overrides=json.load(open(a.venue, encoding="utf-8")) if a.venue else {})
     try:
