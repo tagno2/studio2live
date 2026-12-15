@@ -13,6 +13,12 @@ Python 3.10 이상.
 pip install -e .[dev]
 ```
 
+또는 (Colab 등) 저장소 폴더에서:
+
+```bash
+pip install -r requirements.txt
+```
+
 ## 사용
 
 ```bash
