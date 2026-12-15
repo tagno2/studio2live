@@ -2,7 +2,8 @@
 
 기본 HRTF (2026-12-15 사용자 요청 "가장 범용성 높은 소스"):
   TH Köln, "Spherical Far-Field HRIR Compilation of the Neumann KU100" (Bernschütz 2013),
-  HRIR_L2702.sofa — 2702점 Lebedev 격자, 전체 구면. 라이선스 CC BY 3.0 (출처 표시 필요).
+  HRIR_L2702.sofa — 2702점 Lebedev 격자, 전체 구면, 48 kHz, 128탭. 라이선스는 zenodo 페이지에 CC BY 3.0,
+  파일 메타데이터에 "CC 3.0 BY-SA"로 적혀 있다 (출처 표시 필요, 보수적으로는 동일 조건 변경 허락도 지킨다).
   https://zenodo.org/records/3928297
 
 특정인이 아닌 표준 더미헤드라 개인차에 대해 무난하고, 앰비소닉 바이노럴 도구들이 기본값으로 많이 쓴다.
@@ -17,7 +18,7 @@ import numpy as np
 KU100_NAME = "HRIR_L2702.sofa"
 KU100_URL = "https://zenodo.org/records/3928297/files/HRIR_L2702.sofa?download=1"
 KU100_CREDIT = ("Neumann KU100 HRIR: B. Bernschütz, TH Köln, \"A Spherical Far Field HRIR/HRTF "
-                "Compilation of the Neumann KU 100\" (AIA-DAGA 2013), CC BY 3.0, doi:10.5281/zenodo.3928297")
+                "Compilation of the Neumann KU 100\" (AIA-DAGA 2013), CC BY(-SA) 3.0, doi:10.5281/zenodo.3928297")
 
 
 def cache_dir():

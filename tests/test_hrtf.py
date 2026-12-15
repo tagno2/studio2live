@@ -75,3 +75,18 @@ def test_resolve_uses_env_file(synth_sofa, monkeypatch):
     monkeypatch.setenv("ARENA360_HRTF", str(synth_sofa))
     assert binaural.resolve("ku100") == str(synth_sofa)
     assert binaural.decoder(hrtf=str(synth_sofa)).shape == (16, 2, binaural.HRIR_LEN)
+
+
+def test_real_ku100_if_available():
+    # 실제 KU100 파일이 캐시에 있을 때만 (네트워크 없는 환경에서는 데이터가 없으므로 건너뜀)
+    p = hrtf.ku100_path(download=False)
+    if p is None:
+        pytest.skip("KU100 SOFA 파일 없음")
+    ir, az, el, fs = hrtf.load_sofa(p)
+    assert ir.shape == (2702, 2, 128) and fs == 48000
+    h = binaural.magls_filters(ir, az, el, fs)
+    f = np.fft.rfftfreq(binaural.HRIR_LEN, 1 / FS)
+    hi = (f > 3000) & (f < 10000)
+    y = sh(3, np.pi / 2, 0.0)[0]
+    B = np.abs(np.fft.rfft(np.einsum("c,cen->en", y, h), axis=-1))
+    assert 20 * np.log10(B[0, hi].mean() / B[1, hi].mean()) > 12.0   # 왼쪽 음원 → 왼귀가 크다

@@ -99,9 +99,10 @@ python -m arena360.pa_array      # 묶음별 위치, 좌석 기준 지향 계수
 파일을 못 찾으면 구형 머리 모델로 대신하고 로그에 알립니다.
 
 > B. Bernschütz, "A Spherical Far Field HRIR/HRTF Compilation of the Neumann KU 100", AIA-DAGA 2013.
-> TH Köln. [doi:10.5281/zenodo.3928297](https://zenodo.org/records/3928297). CC BY 3.0.
+> TH Köln. [doi:10.5281/zenodo.3928297](https://zenodo.org/records/3928297).
 
-이 HRTF로 만든 음원을 배포할 때는 위 출처를 함께 적어 주세요.
+라이선스는 zenodo 페이지에 CC BY 3.0, 파일 메타데이터에 CC BY-SA 3.0으로 적혀 있습니다. 이 HRTF로 만든
+음원을 배포할 때는 위 출처를 함께 적고, HRTF 파일이나 거기서 만든 필터를 배포할 때는 같은 라이선스로 공개하세요.
 
 ## 테스트
 
