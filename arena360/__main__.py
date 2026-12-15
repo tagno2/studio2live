@@ -24,13 +24,23 @@ def main(argv=None):
     ap.add_argument("--lufs", type=float, default=-14.0, help="목표 라우드니스 (기본 -14 LUFS)")
     ap.add_argument("--true-peak", type=float, default=-1.0, help="트루피크 상한 dBTP (기본 -1)")
     ap.add_argument("--ir", help="외부 AmbiX(ACN/SN3D) 공연장 IR wav. 지정 시 시뮬레이션 대신 사용")
-    ap.add_argument("--venue", help="공연장 설정 JSON (venue.DEFAULT_VENUE 키 덮어쓰기)")
+    ap.add_argument("--venue-model", choices=["arena", "shoebox"], default="arena",
+                    help="공연장 모델: arena = 3D 원형 볼 + 이미지 소스 + 레이트레이싱 (기본), "
+                         "shoebox = 이전 직육면체 근사 (비교용)")
+    ap.add_argument("--pa-model", choices=["array", "point"], default="array",
+                    help="arena 전용 PA 모델: array = 라인어레이+서브 지향 패턴 (기본), point = 점음원 + 1/Q 근사")
+    ap.add_argument("--rays", type=int, default=100_000,
+                    help="arena 레이트레이싱 광선 수, 음원 묶음당 (기본 100,000. 줄이면 빠르지만 잔향이 거칠다)")
+    ap.add_argument("--arena", help="3D 형상 설정 JSON (geometry.DEFAULT_ARENA 키 덮어쓰기)")
+    ap.add_argument("--venue", help="슈박스 공연장 설정 JSON (venue.DEFAULT_VENUE 키 덮어쓰기)")
     ap.add_argument("--seed", type=int, default=7, help="난수 시드 (같은 시드 = 같은 결과)")
     a = ap.parse_args(argv)
 
     opt = Options(rt60=a.rt60, wet=a.wet, width=a.width, crowd=not a.no_crowd, crowd_db=a.crowd_db,
                   crowd_file=a.crowd_file, pre=a.pre, post=a.post, lufs=a.lufs, true_peak=a.true_peak,
-                  ir_file=a.ir, seed=a.seed,
+                  ir_file=a.ir, seed=a.seed, venue_model=a.venue_model, pa_model=a.pa_model,
+                  rays=a.rays,
+                  arena_overrides=json.load(open(a.arena, encoding="utf-8")) if a.arena else {},
                   venue_overrides=json.load(open(a.venue, encoding="utf-8")) if a.venue else {})
     try:
         mix = load_stereo(a.input)

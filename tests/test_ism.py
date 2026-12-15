@@ -76,3 +76,21 @@ def test_screen_blocks_path(arena):
     assert m.mesh.contains(src)
     arr = m.arrivals(src, cfg["seat"], max_order=0)
     assert len(arr["dist"]) == 0
+
+
+def test_launch_direction_and_directivity_gain():
+    cfg = g.load_arena()
+    m = ImageSourceModel(g.build_mesh(cfg))
+    src, seat = np.array(cfg["pa_left"]), np.array(cfg["seat"])
+    arr = m.arrivals(src, seat)
+    d = (seat - src) / np.linalg.norm(seat - src)
+    assert np.allclose(arr["launch"][arr["order"] == 0][0], d)
+    # 지붕 반사는 위로 나간다
+    roof = [k for k, row in enumerate(arr["planes"])
+            if arr["order"][k] == 1 and m.mesh.material[np.where(m.group == row[0])[0][0]] == "roof"]
+    assert roof and arr["launch"][roof[0]][2] > 0
+    # 지향 이득 함수: 위로 나가는 경로만 절반으로 줄이면 반사음만 줄고 직접음은 그대로
+    half_up = lambda u: np.where(u[:, 2:3] > 0, 0.5, 1.0) * np.ones((len(u), len(g.BANDS)))
+    g0, g1 = m.band_gains(arr), m.band_gains(arr, amp=half_up)
+    assert np.allclose(g1[arr["order"] == 0], g0[arr["order"] == 0])
+    assert np.allclose(g1[roof[0]], 0.5 * g0[roof[0]])

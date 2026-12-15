@@ -69,9 +69,10 @@ def test_roof_liner_calibration(arena_det):
     assert ok and 0 < liner < 1 and abs(rt[3] - 1.6) / 1.6 < 0.02
 
 
-def test_arena_irs_shape_symmetry_and_decay():
+@pytest.mark.parametrize("pa_model", ["array", "point"])
+def test_arena_irs_shape_symmetry_and_decay(pa_model):
     irs, delays, rep = arena_irs(rt60_500=1.6, rng=np.random.default_rng(0), n_rays=20_000,
-                                 ir_seconds=3.0)
+                                 ir_seconds=3.0, pa_model=pa_model)
     assert len(irs) == 2 and irs[0].shape == (16, 3 * FS)
     assert delays[0] == delays[1]
     e = [np.sum(ir[0] ** 2) for ir in irs]
@@ -81,3 +82,14 @@ def test_arena_irs_shape_symmetry_and_decay():
     # 왼쪽 PA → 앰비소닉 Y(ACN 1) 채널 직접음이 + (왼쪽)
     assert irs[0][1][delays[0]] > 0 > irs[1][1][delays[1]]
     assert rep["reached"]
+
+
+def test_rays_entering_from_behind_are_dropped():
+    # 면 뒤쪽에서 닿는 광선(수치 오차로 샌 광선)은 갇혀 잔향을 늘이지 않도록 버린다.
+    # 상자 밖에서 쏘면 모든 광선이 바깥(뒤쪽)에서 닿으므로 에너지가 전혀 쌓이지 않아야 한다
+    mesh = g.box_mesh(*BOX)
+    det = RayTracer(mesh, box_materials(0.1, 0.0), n_rays=2000, air_db_per_m=NO_AIR).run(
+        [-5.0, 10.0, 5.0], LIS, seed=0)
+    assert len(det.dist) == 0
+    k = int(np.ceil(40.0 / (det.dt * C_SOUND)))           # 바깥 첫 구간(40 m 이내) 뒤로는 에너지 없음
+    assert det.G[:, :, k:].sum() == 0

@@ -12,7 +12,8 @@ from arena360.testsignal import band_mix
 def test_cli_produces_mastered_binaural_wav(tmp_path):
     src, dst = tmp_path / "mix.wav", tmp_path / "out.wav"
     write_wav(src, band_mix(seconds=4.0))
-    subprocess.run([sys.executable, "-m", "arena360", str(src), str(dst), "--pre", "2", "--post", "5"],
+    subprocess.run([sys.executable, "-m", "arena360", str(src), str(dst), "--pre", "2", "--post", "5",
+                    "--rays", "5000"],
                    check=True)
     info = sf.info(dst)
     assert info.samplerate == FS and info.channels == 2 and info.subtype == "PCM_24"
@@ -39,7 +40,18 @@ def test_same_seed_same_output(tmp_path):
     outs = []
     for i in range(2):
         dst = tmp_path / f"o{i}.wav"
-        subprocess.run([sys.executable, "-m", "arena360", str(src), str(dst), "--pre", "1", "--post", "3"],
+        subprocess.run([sys.executable, "-m", "arena360", str(src), str(dst), "--pre", "1", "--post", "3",
+                        "--rays", "5000"],
                        check=True, capture_output=True)
         outs.append(sf.read(dst)[0])
     assert np.array_equal(outs[0], outs[1])
+
+
+def test_shoebox_venue_model_still_works(tmp_path):
+    src, dst = tmp_path / "mix.wav", tmp_path / "out.wav"
+    write_wav(src, band_mix(seconds=2.0))
+    r = subprocess.run([sys.executable, "-m", "arena360", str(src), str(dst), "--pre", "1", "--post", "3",
+                        "--venue-model", "shoebox", "--no-crowd"], check=True, capture_output=True, text=True)
+    assert "3D 아레나" not in r.stdout
+    y, _ = sf.read(dst)
+    assert abs(lufs(y.T) - (-14.0)) <= 0.5

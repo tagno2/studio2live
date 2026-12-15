@@ -74,8 +74,10 @@ def _nearest_hit(o, d, v0, e1, e2):
 
 @njit(parallel=True, cache=True)
 def _trace(src, lis, r_rec, v0, e1, e2, nrm, scat, keep, is_roof, n_rays, tmax_m, seed,
-           skip_order, max_det, n_chunks, dt_m, max_roof):
+           skip_order, max_det, n_chunks, dt_m, max_roof, dgrid):
     """광선 추적 본체.
+
+    dgrid (대역, 방위 칸, 고각 칸): 음원 지향 세기 격자 (pa_array 격자 규칙). (대역, 1, 1)이면 무지향.
 
     반환: 검출 버퍼 (거리, 방향, 지붕 횟수, 지붕 외 흡음 곱 × 통과 길이), 넘침 수,
     전역 감쇠 G[덩어리, 지붕 횟수, 대역, 시간 칸] = 모든 광선 에너지(지붕 외 흡음 곱)의 칸 평균 합.
@@ -90,6 +92,8 @@ def _trace(src, lis, r_rec, v0, e1, e2, nrm, scat, keep, is_roof, n_rays, tmax_m
     G = np.zeros((n_chunks, max_roof + 1, nb, nbin))
     r2 = r_rec * r_rec
     per = (n_rays + n_chunks - 1) // n_chunks
+    naz = dgrid.shape[1]
+    nel = dgrid.shape[2]
     for c in prange(n_chunks):
         for i in range(c * per, min(n_rays, (c + 1) * per)):
             st = np.zeros(1, np.uint64)
@@ -101,6 +105,13 @@ def _trace(src, lis, r_rec, v0, e1, e2, nrm, scat, keep, is_roof, n_rays, tmax_m
             d = np.array([sr * np.cos(ph), sr * np.sin(ph), zc])
             o = src.copy()
             g = np.ones(nb)
+            ia = int(np.round((np.arctan2(d[1], d[0]) + np.pi) / (2.0 * np.pi / naz))) % naz
+            ie = 0
+            if nel > 1:
+                ie = int(np.round((np.arcsin(min(1.0, max(-1.0, zc))) + 0.5 * np.pi) / (np.pi / (nel - 1))))
+                ie = min(max(ie, 0), nel - 1)
+            for b in range(nb):
+                g[b] = dgrid[b, ia, ie]
             nroof = 0
             order = 0
             spec_only = True
@@ -147,12 +158,17 @@ def _trace(src, lis, r_rec, v0, e1, e2, nrm, scat, keep, is_roof, n_rays, tmax_m
                     p0 = edge
                 path += t
                 o = o + t * d
+                n = nrm[f]
+                if d[0] * n[0] + d[1] * n[1] + d[2] * n[2] > 0.0:
+                    # 면 뒤쪽(공기가 아닌 쪽)에서 닿았다 = 수치 오차로 장애물 속이나 메시 밖으로 샌 광선.
+                    # 흡음 없이 갇혀 잔향 꼬리를 늘이므로 버린다
+                    overflow[i] -= 1000000
+                    break
                 if is_roof[f]:
                     nroof += 1
                 else:
                     for b in range(nb):
                         g[b] *= keep[f, b]
-                n = nrm[f]
                 if _rand(st) < scat[f]:
                     # 램버트 난반사: 법선 둘레 cos 가중 방향
                     spec_only = False
@@ -270,13 +286,14 @@ class Detections:
         s = 0.5 * (lo + hi)
         return s, self.rt60(s), True
 
-    def tail_ir(self, liner, rng, T, q=None, order=ORDER, t_x=0.15, dt_dir=0.05):
+    def tail_ir(self, liner, rng, T, q=None, order=ORDER, t_x=0.15, dt_dir=0.05, wet=1.0):
         """후기·산란 성분 앰비소닉 IR (C, T): 방향별로 성형한 잡음.
 
         세기: t_x까지는 수신 구 검출 히스토그램, 그 뒤는 전역 감쇠 곡선을 검출 세기에 맞춰 늘인 것
         (늦은 시간 검출은 표본이 적어 들쭉날쭉하므로). 방향: t_x까지는 dt_dir 칸별 64방향 비율,
         그 뒤는 t_x 이후 검출 전체의 평균 비율.
-        q를 주면 대역 에너지를 1/Q로 줄인다 (PA 지향성 평균, venue.py와 같은 근사).
+        q를 주면 대역 에너지를 1/Q로 줄인다 (PA 지향성 평균, venue.py와 같은 근사). 광선을 지향 격자로
+        쏘았다면 q는 주지 않는다. wet: 진폭 배율.
         """
         from .venue import band_weights
         dt = self.dt
@@ -326,7 +343,7 @@ class Detections:
             x = Y.T @ sig                                                  # (C, T)
             # 대역 값은 "그 대역에서의 광대역 세기"이므로 대역 필터만 곱한다 (모든 대역 합 = 1)
             spec += np.fft.rfft(x, axis=-1) * W[b][None, :]
-        return np.fft.irfft(spec, T, axis=-1)
+        return wet * np.fft.irfft(spec, T, axis=-1)
 
 
 class RayTracer:
@@ -363,58 +380,122 @@ class RayTracer:
             # 광선 경로는 대역과 무관해야 하므로 산란 확률은 한 대역(기본 1 kHz) 값을 쓴다
             self.scat[i] = s[scatter_band]
 
-    def run(self, src, listener, seed=0):
+    def run(self, src, listener, seed=0, dgrid=None):
+        """광선 추적. dgrid: 음원 지향 세기 격자 (대역, 방위, 고각), 없으면 무지향."""
+        if dgrid is None:
+            dgrid = np.ones((len(geo.BANDS), 1, 1))
         dist, dirs, roof, gain, ovf, G = _trace(
             np.asarray(src, float), np.asarray(listener, float), self.r_rec,
             self.v0, self.e1, self.e2, self.nrm, self.scat, self.keep, self.is_roof,
             self.n_rays, self.tmax * C_SOUND, int(seed), int(self.skip_order), int(self.max_det),
-            int(self.n_chunks), self.dt * C_SOUND, int(self.max_roof))
+            int(self.n_chunks), self.dt * C_SOUND, int(self.max_roof),
+            np.ascontiguousarray(dgrid, dtype=np.float64))
         m = dist >= 0
         return Detections(dist[m], dirs[m], roof[m], gain[m], self.n_rays, self.r_rec,
                           self.materials, self.air, ovf.sum(), G.sum(axis=0), self.dt)
 
 
-def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=None, ir_seconds=None,
-              log=None):
-    """PA 좌/우 → 청취 위치 3차 앰비소닉 IR 두 개 = 이미지 소스 초기 반사 + 레이트레이싱 잔향.
+def measure_source(cfg):
+    """잔향 시간 보정용 무지향 음원 위치: 무대 앞선에서 3 m 안쪽, 무대 바닥 위 1.5 m, 가운데."""
+    st = cfg["stage"]
+    return np.array([st["front_x"] - 3.0, 0.0, st["height"] + 1.5])
 
-    지붕 라이너 비율은 레이트레이싱 500 Hz T30이 rt60_500이 되도록 정한다. 닿지 못하면 가장 가까운 끝값을
-    쓰고 report["reached"] = False로 알린다. 난수는 rng 하나에서만 뽑는다 (같은 시드 = 같은 결과).
+
+def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=None, ir_seconds=None,
+              log=None, pa_model="array", wet=1.0):
+    """PA → 청취 위치 3차 앰비소닉 IR 두 개(왼쪽·오른쪽 채널 입력용) = 이미지 소스 + 레이트레이싱.
+
+    pa_model:
+      "array" (기본) — pa_array.py의 흔한 아레나 배치. 메인 라인어레이 L/R + 서브(매단 L/R, 바닥).
+          채널 IR = 메인(80 Hz 고역) + 0.5 × 서브 합(저역, 모노 (L+R)/2 급전). 각 묶음은 자기 지향
+          패턴으로 광선을 쏘고 반사음을 줄이며, 서브는 좌석에서 메인 직접음 시각에 맞춰 지연 정렬한다.
+      "point" — 좌우 점음원 하나씩, 반사·잔향을 평균 지향 계수 1/Q로 줄이는 이전 근사.
+    지붕 라이너 비율은 잔향 시간 측정 관례(ISO 3382)처럼 무대 위 무지향 음원(measure_source)으로 쏜
+    레이트레이싱 500 Hz T30이 rt60_500이 되도록 정한다. 방의 성질이라 PA 지향과 무관하다. 닿지 못하면
+    가장 가까운 끝값을 쓰고 report["reached"] = False로 알린다. 난수는 rng 하나에서만 뽑는다.
+    wet: 반사·잔향 진폭 배율 (직접음은 그대로).
     반환 (irs, delays[샘플], report).
     """
     from .ism import ImageSourceModel
     from .venue import DEFAULT_VENUE
     cfg = cfg or geo.load_arena()
     rng = rng if rng is not None else np.random.default_rng(0)
-    q = DEFAULT_VENUE["pa_q"] if q is None else q
     seed = int(rng.integers(2 ** 31)) if seed is None else seed
+    seat = np.asarray(cfg["seat"], float)
     mesh = geo.build_mesh(cfg)
     tracer = RayTracer(mesh, n_rays=n_rays)
-    dets = [tracer.run(cfg[k], cfg["seat"], seed + i) for i, k in enumerate(("pa_left", "pa_right"))]
-    # 두 음원 검출을 함께 써서 보정 (대칭이라 거의 같다)
-    liner, rt, ok = dets[0].calibrate(rt60_500)
     T = int((ir_seconds or tracer.tmax) * FS)
+
+    if pa_model == "point":
+        q = DEFAULT_VENUE["pa_q"] if q is None else q
+        srcs = [(k, np.asarray(cfg[k], float), None, None) for k in ("pa_left", "pa_right")]
+    elif pa_model == "array":
+        from . import pa_array
+        q = None
+        srcs = [(g.name, g.center, g, g.gain ** 2) for g in pa_array.build_system(cfg)]
+    else:
+        raise ValueError(f"알 수 없는 pa_model: {pa_model}")
+
+    dets = []
+    for i, (name, c, grp, dg) in enumerate(srcs):
+        tr = tracer
+        if grp is not None and grp.kind == "sub":
+            tr = RayTracer(mesh, n_rays=max(5_000, n_rays // 4))   # 서브는 저역만 → 광선 적게
+        dets.append(tr.run(c, seat, seed + i, dgrid=dg))
+    omni = tracer.run(measure_source(cfg), seat, seed + len(srcs))
+    liner, rt, ok = omni.calibrate(rt60_500)
     ism = ImageSourceModel(mesh, liner=liner)
-    irs, delays = [], []
-    for k, det in zip(("pa_left", "pa_right"), dets):
-        early, arr = ism.early_ir(cfg[k], cfg["seat"], T, q=q)
-        tail = det.tail_ir(liner, rng, T, q=q)
-        irs.append(early + tail)
-        d0 = float(np.linalg.norm(np.asarray(cfg[k]) - np.asarray(cfg["seat"])))
-        delays.append(int(d0 / C_SOUND * FS))
-    report = {"roof_liner_fraction": float(liner), "reached": bool(ok),
-              "rt60_raytrace": [float(x) for x in rt]}
+
+    parts = []
+    for (name, c, grp, dg), det in zip(srcs, dets):
+        early, _ = ism.early_ir(c, seat, T, q=q, amp=None if grp is None else grp.amp, wet=wet)
+        tail = det.tail_ir(liner, rng, T, q=q, wet=wet)
+        d0 = int(np.linalg.norm(c - seat) / C_SOUND * FS)
+        parts.append((grp, early + tail, d0))
+
+    if pa_model == "point":
+        irs = [p[1] for p in parts]
+        delays = [p[2] for p in parts]
+        groups = {}
+    else:
+        from . import pa_array
+        f = np.fft.rfftfreq(T, 1 / FS)
+        mains = [p for p in parts if p[0].kind == "main"]
+        subs = [p for p in parts if p[0].kind == "sub"]
+        d_main = mains[0][2]
+        hp = pa_array.crossover(f, "main")
+        lp = pa_array.crossover(f, "sub")
+        sub = np.zeros_like(mains[0][1])
+        for grp, ir, d0 in subs:
+            sh_ = d_main - d0                       # 좌석에서 메인 직접음 시각에 맞춘다
+            x = np.zeros_like(ir)
+            if sh_ >= 0:
+                x[:, sh_:] = ir[:, :T - sh_]
+            else:
+                x[:, :T + sh_] = ir[:, -sh_:]
+            sub += x / len(subs)
+        sub = np.fft.irfft(np.fft.rfft(sub, axis=-1) * lp[None, :], T, axis=-1)
+        irs = []
+        for grp, ir, d0 in mains:                   # 순서: main_L, main_R
+            m = np.fft.irfft(np.fft.rfft(ir, axis=-1) * hp[None, :], T, axis=-1)
+            irs.append(m + 0.5 * sub)
+        delays = [p[2] for p in mains]
+        groups = {p[0].name: {"center": [round(float(x), 2) for x in p[0].center],
+                              "seat_delay_ms": round(p[2] / FS * 1000, 1)} for p in parts}
+    report = {"roof_liner_fraction": float(liner), "reached": bool(ok), "pa_model": pa_model,
+              "rt60_raytrace": [float(x) for x in rt], "groups": groups}
     if log:
-        log(f"[공연장] 3D 아레나 | 지붕 라이너 {liner:.2f} | 레이트레이싱 RT60 500Hz {rt[geo.I500]:.2f}s"
+        log(f"[공연장] 3D 아레나 ({'라인어레이+서브' if pa_model == 'array' else '점음원'} PA) | "
+            f"지붕 라이너 {liner:.2f} | 레이트레이싱 RT60 500Hz {rt[geo.I500]:.2f}s"
             + ("" if ok else f" (목표 {rt60_500:.2f}s에 못 닿음)"))
     return irs, delays, report
 
 
 def summary(cfg=None, rt60_500=2.0, n_rays=100_000, seed=0):
-    """중앙 좌석(PA 왼쪽 음원) 레이트레이싱 RT60과 Eyring 비교, 라이너 비율 재보정."""
+    """무대 위 무지향 측정 음원 → 중앙 좌석 레이트레이싱 RT60과 Eyring 비교, 라이너 비율 재보정."""
     cfg = cfg or geo.load_arena()
     mesh = geo.build_mesh(cfg)
-    det = RayTracer(mesh, n_rays=n_rays).run(cfg["pa_left"], cfg["seat"], seed)
+    det = RayTracer(mesh, n_rays=n_rays).run(measure_source(cfg), cfg["seat"], seed)
     liner_e, rt_e, ok_e = geo.calibrate_roof(mesh, rt60_500)
     liner_r, rt_r, ok_r = det.calibrate(rt60_500)
     r = lambda a: [round(float(x), 2) for x in a]

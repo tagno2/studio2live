@@ -133,15 +133,17 @@ class ImageSourceModel:
         """음원 → 청취자 경로 목록 (직접음 포함).
 
         반환 dict: dist (n,), order (n,), image (n, 3), first_dir (n, 3) 청취자에서 본 도착 방향 단위벡터,
+        launch (n, 3) 음원에서 나가는 방향 단위벡터,
         refl (n, 대역) 반사 진폭 계수 곱, planes (n, max_order) 반사면 번호(-1 = 없음).
         """
         S = np.asarray(src, float)
         L = np.asarray(listener, float)
         P = len(self.offsets)
-        out = {"dist": [], "order": [], "image": [], "refl": [], "planes": []}
+        out = {"dist": [], "order": [], "image": [], "refl": [], "planes": [], "launch": []}
         nb = self.refl.shape[1]
 
-        def add(img, order, refl, planes):
+        def add(img, order, refl, planes, first_pt):
+            out["launch"].append(first_pt - S)                # 음원에서 나가는 방향 (지향 패턴용)
             out["dist"].append(float(np.linalg.norm(img - L)))
             out["order"].append(order)
             out["image"].append(img)
@@ -149,7 +151,7 @@ class ImageSourceModel:
             out["planes"].append(list(planes) + [-1] * (max_order - len(planes)))
 
         if not self._occluded(S, L):
-            add(S, 0, np.ones(nb), [])
+            add(S, 0, np.ones(nb), [], L)
 
         if max_order >= 1:
             gs = np.arange(P)
@@ -160,7 +162,7 @@ class ImageSourceModel:
             ok[ok] = self._inside_group(X[ok], gs[ok])
             for g in np.where(ok)[0]:
                 if not self._occluded(S, X[g]) and not self._occluded(X[g], L):
-                    add(I1[g], 1, self.refl[g], [g])
+                    add(I1[g], 1, self.refl[g], [g], X[g])
 
         if max_order >= 2:
             g1, g2 = np.meshgrid(np.arange(P), np.arange(P), indexing="ij")
@@ -188,10 +190,12 @@ class ImageSourceModel:
             for k in np.where(ok)[0]:
                 if (not self._occluded(S, X1[k]) and not self._occluded(X1[k], X2[k])
                         and not self._occluded(X2[k], L)):
-                    add(I2[k], 2, self.refl[g1[k]] * self.refl[g2[k]], [g1[k], g2[k]])
+                    add(I2[k], 2, self.refl[g1[k]] * self.refl[g2[k]], [g1[k], g2[k]], X1[k])
 
         res = {k: np.array(v) for k, v in out.items()}
         res["image"] = res["image"].reshape(-1, 3)
+        res["launch"] = res["launch"].reshape(-1, 3)
+        res["launch"] = res["launch"] / np.maximum(np.linalg.norm(res["launch"], axis=1, keepdims=True), 1e-12)
         res["refl"] = res["refl"].reshape(-1, nb)
         res["planes"] = res["planes"].reshape(len(res["dist"]), max_order).astype(int)
         d = res["image"] - L
@@ -200,20 +204,30 @@ class ImageSourceModel:
         return {k: v[o] for k, v in res.items()}
 
     # -- IR ----------------------------------------------------------------------
-    def band_gains(self, arr, q=None):
-        """경로별 대역 진폭 (n, 대역): 반사 계수 × 1/r × 공기 흡음 × (반사음이면 1/sqrt(Q))."""
+    def band_gains(self, arr, q=None, amp=None):
+        """경로별 대역 진폭 (n, 대역): 반사 계수 × 1/r × 공기 흡음 × 지향 이득.
+
+        지향 이득: amp(나가는 방향 (n, 3)) → (n, 대역) 진폭 함수를 주면 그것(pa_array.Group.amp),
+        아니면 q로 반사음만 1/sqrt(Q) (venue.py와 같은 평균 근사).
+        """
         r = arr["dist"][:, None]
         g = arr["refl"] / r * undb(-self.air[None, :] * r)
-        if q is not None:
+        if amp is not None:
+            g = g * amp(arr["launch"])
+        elif q is not None:
             q = np.asarray(q, float)
             g = np.where(arr["order"][:, None] == 0, g, g / np.sqrt(q)[None, :])
         return g
 
-    def early_ir(self, src, listener, T, q=None, max_order=2, order=ORDER):
-        """초기 반사 앰비소닉 IR (C, T). venue.py와 같은 대역 분할로 대역별 진폭을 입힌다."""
+    def early_ir(self, src, listener, T, q=None, max_order=2, order=ORDER, amp=None, wet=1.0):
+        """초기 반사 앰비소닉 IR (C, T). venue.py와 같은 대역 분할로 대역별 진폭을 입힌다.
+
+        wet: 반사음 진폭 배율 (직접음은 그대로).
+        """
         from .venue import band_weights
         arr = self.arrivals(src, listener, max_order)
-        g = self.band_gains(arr, q)
+        g = self.band_gains(arr, q, amp)
+        g = np.where(arr["order"][:, None] == 0, g, g * wet)
         dvec = arr["first_dir"]
         az = np.arctan2(-dvec[:, 1], -dvec[:, 0])
         el = np.arctan2(dvec[:, 2], np.hypot(dvec[:, 0], dvec[:, 1]))
