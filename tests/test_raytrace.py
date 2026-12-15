@@ -93,3 +93,15 @@ def test_rays_entering_from_behind_are_dropped():
     assert len(det.dist) == 0
     k = int(np.ceil(40.0 / (det.dt * C_SOUND)))           # 바깥 첫 구간(40 m 이내) 뒤로는 에너지 없음
     assert det.G[:, :, k:].sum() == 0
+
+
+def test_calibration_trace_averages_seeds():
+    # 보정용 추적은 시드 여러 개의 전역 감쇠 평균 (2026-12-15 사용자 결정: 3개)
+    from arena360.raytrace import calibration_trace, measure_source
+    cfg = g.load_arena()
+    tr = RayTracer(g.build_mesh(cfg), n_rays=5_000)
+    seat = np.asarray(cfg["seat"], float)
+    avg = calibration_trace(tr, cfg, seat, seed=11, n_seeds=2)
+    a = tr.run(measure_source(cfg), seat, 11).G
+    b = tr.run(measure_source(cfg), seat, 1011).G
+    assert np.allclose(avg.G, (a + b) / 2)
