@@ -40,6 +40,19 @@ python -m arena360.testsignal mix.wav --seconds 12
 python -m arena360 mix.wav out.wav
 ```
 
+## 3D 아레나 형상 (개발 중, 아직 렌더링에 연결 안 됨)
+
+`arena360/geometry.py`는 KSPO돔 공개 치수(지붕 경간 120 m, 정점 29.4 m)로 원형 볼 메시를 만들고
+재질별 면적과 Eyring 잔향을 계산합니다. 객석 단면·플로어 크기는 가정값이라 `--arena` JSON으로 바꿀 수 있습니다.
+
+```bash
+python -m arena360.geometry --rt60 1.8 --stl arena.stl --svg section.svg --plan plan.svg
+```
+
+![단면](docs/arena_section.svg)
+
+![평면](docs/arena_plan.svg)
+
 ## 테스트
 
 ```bash
