@@ -401,8 +401,20 @@ def measure_source(cfg):
     return np.array([st["front_x"] - 3.0, 0.0, st["height"] + 1.5])
 
 
+def calibration_trace(tracer, cfg, seat, seed, n_seeds=3):
+    """무지향 측정 음원 추적을 시드 n_seeds개로 돌려 전역 감쇠를 평균한 Detections (보정 전용).
+
+    광선 수가 n_seeds배가 된 한 번의 추적과 같다. 검출 목록은 첫 시드 것만 남긴다 (보정에는 G만 쓴다).
+    """
+    src = measure_source(cfg)
+    runs = [tracer.run(src, seat, seed + 1000 * k) for k in range(max(1, int(n_seeds)))]
+    det = runs[0]
+    det.G = sum(r.G for r in runs) / len(runs)
+    return det
+
+
 def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=None, ir_seconds=None,
-              log=None, pa_model="array", wet=1.0):
+              log=None, pa_model="array", wet=1.0, calib_seeds=3):
     """PA → 청취 위치 3차 앰비소닉 IR 두 개(왼쪽·오른쪽 채널 입력용) = 이미지 소스 + 레이트레이싱.
 
     pa_model:
@@ -414,6 +426,8 @@ def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=Non
     레이트레이싱 500 Hz T30이 rt60_500이 되도록 정한다. 방의 성질이라 PA 지향과 무관하다. 닿지 못하면
     가장 가까운 끝값을 쓰고 report["reached"] = False로 알린다. 난수는 rng 하나에서만 뽑는다.
     wet: 반사·잔향 진폭 배율 (직접음은 그대로).
+    calib_seeds: 보정용 무지향 추적을 다른 시드로 몇 번 돌려 전역 감쇠를 평균할지 (2026-12-15 사용자 결정 3).
+        드물게 오래 사는 광선 때문에 한 번만 돌리면 500 Hz T30이 ±5% 흔들린다.
     반환 (irs, delays[샘플], report).
     """
     from .ism import ImageSourceModel
@@ -442,7 +456,7 @@ def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=Non
         if grp is not None and grp.kind == "sub":
             tr = RayTracer(mesh, n_rays=max(5_000, n_rays // 4))   # 서브는 저역만 → 광선 적게
         dets.append(tr.run(c, seat, seed + i, dgrid=dg))
-    omni = tracer.run(measure_source(cfg), seat, seed + len(srcs))
+    omni = calibration_trace(tracer, cfg, seat, seed + len(srcs), calib_seeds)
     liner, rt, ok = omni.calibrate(rt60_500)
     ism = ImageSourceModel(mesh, liner=liner)
 
@@ -483,6 +497,7 @@ def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=Non
         groups = {p[0].name: {"center": [round(float(x), 2) for x in p[0].center],
                               "seat_delay_ms": round(p[2] / FS * 1000, 1)} for p in parts}
     report = {"roof_liner_fraction": float(liner), "reached": bool(ok), "pa_model": pa_model,
+              "calib_seeds": int(calib_seeds),
               "rt60_raytrace": [float(x) for x in rt], "groups": groups}
     if log:
         log(f"[공연장] 3D 아레나 ({'라인어레이+서브' if pa_model == 'array' else '점음원'} PA) | "
