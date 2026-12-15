@@ -1,0 +1,446 @@
+"""B안 3단계: 방향성 레이트레이싱과 후기 잔향 합성.
+
+음원에서 광선을 고르게 쏘고, 면에 닿을 때마다 산란 계수만큼의 확률로 난반사(램버트),
+아니면 정반사시킨다. 청취 위치 둘레 반경 r 수신 구를 지나는 광선의 도착 시간·방향·대역 에너지를 모은다.
+
+이미지 소스(ism.py)와 겹치지 않도록 정반사만 2번 이하 거친 경로(직접음 포함)는 기록하지 않는다.
+그 에너지는 ism.py가 (1 - α)(1 - 산란)으로 이미 계산한다.
+
+광선 경로(기하)는 흡음률과 무관하게 정해지므로, 검출마다 "지붕에 닿은 횟수"와
+"지붕 외 흡음 곱"을 따로 저장한다. 그래서 지붕 라이너 비율을 바꿔 가며 RT60을 다시 계산하는 데
+광선을 다시 쏠 필요가 없다 (calibrate).
+
+에너지 단위: 직접음이 거리 d에서 1/d²가 되도록 맞춘다 (IR 진폭 제곱의 합과 같은 단위).
+한 광선의 초기 에너지 4π/N, 검출 에너지 = 광선 에너지 × 수신 구 안 통과 길이 / 수신 구 부피.
+
+사용:
+    python -m arena360.raytrace --rays 100000
+"""
+import argparse
+import json
+
+import numpy as np
+from numba import njit, prange
+
+from . import geometry as geo
+from .ambisonics import ORDER, fib_sphere, n_channels, sh
+from .dsp import C_SOUND, FS
+
+N_DIRS = 64          # 잔향 방향 칸 수 (venue.py 확산 잔향과 같은 피보나치 격자)
+
+
+# -- numba 커널 -----------------------------------------------------------------
+@njit(cache=True)
+def _rand(state):
+    """splitmix64 → [0, 1) 균등 난수. state는 길이 1 uint64 배열 (광선마다 따로)."""
+    state[0] += np.uint64(0x9E3779B97F4A7C15)
+    z = state[0]
+    z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+    z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+    z = z ^ (z >> np.uint64(31))
+    return (z >> np.uint64(11)) * (1.0 / 9007199254740992.0)
+
+
+@njit(cache=True)
+def _nearest_hit(o, d, v0, e1, e2):
+    best = 1e30
+    bf = -1
+    for f in range(v0.shape[0]):
+        px = d[1] * e2[f, 2] - d[2] * e2[f, 1]
+        py = d[2] * e2[f, 0] - d[0] * e2[f, 2]
+        pz = d[0] * e2[f, 1] - d[1] * e2[f, 0]
+        det = e1[f, 0] * px + e1[f, 1] * py + e1[f, 2] * pz
+        if abs(det) < 1e-12:
+            continue
+        inv = 1.0 / det
+        tx = o[0] - v0[f, 0]
+        ty = o[1] - v0[f, 1]
+        tz = o[2] - v0[f, 2]
+        u = (tx * px + ty * py + tz * pz) * inv
+        if u < 0.0 or u > 1.0:
+            continue
+        qx = ty * e1[f, 2] - tz * e1[f, 1]
+        qy = tz * e1[f, 0] - tx * e1[f, 2]
+        qz = tx * e1[f, 1] - ty * e1[f, 0]
+        v = (d[0] * qx + d[1] * qy + d[2] * qz) * inv
+        if v < 0.0 or u + v > 1.0:
+            continue
+        t = (e2[f, 0] * qx + e2[f, 1] * qy + e2[f, 2] * qz) * inv
+        if t > 1e-7 and t < best:
+            best = t
+            bf = f
+    return best, bf
+
+
+@njit(parallel=True, cache=True)
+def _trace(src, lis, r_rec, v0, e1, e2, nrm, scat, keep, is_roof, n_rays, tmax_m, seed,
+           skip_order, max_det, n_chunks, dt_m, max_roof):
+    """광선 추적 본체.
+
+    반환: 검출 버퍼 (거리, 방향, 지붕 횟수, 지붕 외 흡음 곱 × 통과 길이), 넘침 수,
+    전역 감쇠 G[덩어리, 지붕 횟수, 대역, 시간 칸] = 모든 광선 에너지(지붕 외 흡음 곱)의 칸 평균 합.
+    """
+    nb = keep.shape[1]
+    dist = np.full((n_rays, max_det), -1.0)
+    dirs = np.zeros((n_rays, max_det, 3))
+    roof = np.zeros((n_rays, max_det), np.int32)
+    gain = np.zeros((n_rays, max_det, nb), np.float32)
+    overflow = np.zeros(n_rays, np.int32)
+    nbin = int(np.ceil(tmax_m / dt_m))
+    G = np.zeros((n_chunks, max_roof + 1, nb, nbin))
+    r2 = r_rec * r_rec
+    per = (n_rays + n_chunks - 1) // n_chunks
+    for c in prange(n_chunks):
+        for i in range(c * per, min(n_rays, (c + 1) * per)):
+            st = np.zeros(1, np.uint64)
+            st[0] = np.uint64(seed) * np.uint64(0x2545F4914F6CDD1D) + np.uint64(i) * np.uint64(0x9E3779B97F4A7C15)
+            # 균일한 구면 방향 (층화 없이 무작위)
+            zc = 2.0 * _rand(st) - 1.0
+            ph = 2.0 * np.pi * _rand(st)
+            sr = np.sqrt(max(0.0, 1.0 - zc * zc))
+            d = np.array([sr * np.cos(ph), sr * np.sin(ph), zc])
+            o = src.copy()
+            g = np.ones(nb)
+            nroof = 0
+            order = 0
+            spec_only = True
+            path = 0.0
+            ndet = 0
+            while path < tmax_m:
+                t, f = _nearest_hit(o, d, v0, e1, e2)
+                if f < 0:
+                    break                                    # 메시 틈으로 샜다 (닫힌 메시면 거의 없음)
+                # 수신 구 통과 검사
+                wx = lis[0] - o[0]
+                wy = lis[1] - o[1]
+                wz = lis[2] - o[2]
+                tc = wx * d[0] + wy * d[1] + wz * d[2]
+                if tc > 0.0 and tc < t:
+                    d2 = wx * wx + wy * wy + wz * wz - tc * tc
+                    if d2 < r2 and not (spec_only and order <= skip_order):
+                        if ndet < max_det:
+                            chord = 2.0 * np.sqrt(r2 - d2)
+                            dist[i, ndet] = path + tc
+                            dirs[i, ndet, 0] = -d[0]
+                            dirs[i, ndet, 1] = -d[1]
+                            dirs[i, ndet, 2] = -d[2]
+                            roof[i, ndet] = nroof
+                            for b in range(nb):
+                                gain[i, ndet, b] = g[b] * chord
+                            ndet += 1
+                        else:
+                            overflow[i] += 1
+                # 전역 감쇠: 이 구간(path ~ path+t) 동안 광선 에너지는 일정 → 겹치는 칸에 나눠 더한다
+                kr = min(nroof, max_roof)
+                p0 = path
+                p1 = min(path + t, tmax_m)
+                while p0 < p1:
+                    k = int(p0 / dt_m)
+                    if (k + 1) * dt_m <= p0:                 # 부동소수 경계에서 멈추지 않도록
+                        k += 1
+                    if k >= nbin:
+                        break
+                    edge = min((k + 1) * dt_m, p1)
+                    w = (edge - p0) / dt_m
+                    for b in range(nb):
+                        G[c, kr, b, k] += g[b] * w
+                    p0 = edge
+                path += t
+                o = o + t * d
+                if is_roof[f]:
+                    nroof += 1
+                else:
+                    for b in range(nb):
+                        g[b] *= keep[f, b]
+                n = nrm[f]
+                if _rand(st) < scat[f]:
+                    # 램버트 난반사: 법선 둘레 cos 가중 방향
+                    spec_only = False
+                    u1 = _rand(st)
+                    u2 = _rand(st)
+                    rr = np.sqrt(u1)
+                    th = 2.0 * np.pi * u2
+                    # 법선에 수직인 두 축
+                    if abs(n[0]) < 0.9:
+                        ax = np.array([1.0, 0.0, 0.0])
+                    else:
+                        ax = np.array([0.0, 1.0, 0.0])
+                    tx = np.cross(n, ax)
+                    tx = tx / np.sqrt(tx[0] ** 2 + tx[1] ** 2 + tx[2] ** 2)
+                    ty = np.cross(n, tx)
+                    d = rr * np.cos(th) * tx + rr * np.sin(th) * ty + np.sqrt(max(0.0, 1.0 - u1)) * n
+                else:
+                    d = d - 2.0 * (d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) * n
+                o = o + 1e-6 * n
+                order += 1
+    return dist, dirs, roof, gain, overflow, G
+
+
+# -- 파이썬 쪽 ------------------------------------------------------------------
+class Detections:
+    """수신 구 검출 기록과, 지붕 라이너 비율에 따른 에너지·히스토그램·RT60 계산."""
+
+    def __init__(self, dist, dirs, roof, gain, n_rays, r_rec, materials, air_db_per_m, overflow,
+                 G=None, dt=0.01):
+        self.dist = dist
+        self.dirs = dirs
+        self.roof = roof
+        self.gain = gain.astype(float)
+        self.n_rays = n_rays
+        self.r_rec = r_rec
+        self.materials = materials
+        self.air = np.asarray(air_db_per_m, float) / (10 * np.log10(np.e))   # 1/m (에너지)
+        self.overflow = int(overflow)
+        self.time = dist / C_SOUND
+        self.G = G                     # (지붕 횟수, 대역, 칸) 전역 감쇠
+        self.dt = dt
+
+    def _keep_roof(self, liner):
+        if "roof_membrane" in self.materials:
+            return 1.0 - geo.band_alpha("roof", liner, self.materials)
+        return np.ones(self.gain.shape[1])                     # 지붕이 없는 메시 (테스트용 상자 등)
+
+    def global_decay(self, liner):
+        """모든 광선 에너지 합의 시간 변화 (대역, 칸). 공간 평균 에너지 감쇠에 해당한다.
+
+        수신 구 검출보다 표본이 훨씬 많아 RT60 추정이 안정적이다 (검출은 방향·초기 세기에 쓴다).
+        """
+        kr = self._keep_roof(liner)
+        k = np.arange(self.G.shape[0])
+        D = np.einsum("kbt,kb->bt", self.G, kr[None, :] ** k[:, None])
+        t = (np.arange(D.shape[1]) + 0.5) * self.dt
+        return D * np.exp(-self.air[:, None] * C_SOUND * t[None, :])
+
+    def energy(self, liner):
+        """검출별 대역 에너지 (n, 대역) [직접음 = 1/d² 단위]."""
+        keep_roof = self._keep_roof(liner)
+        e0 = 4 * np.pi / self.n_rays / (4.0 / 3.0 * np.pi * self.r_rec ** 3)
+        return (e0 * self.gain * keep_roof[None, :] ** self.roof[:, None]
+                * np.exp(-self.air[None, :] * self.dist[:, None]))
+
+    def histogram(self, liner, dt=0.01, tmax=None):
+        """시간 칸별 대역 에너지 (대역, 칸)과 칸 시작 시각."""
+        tmax = tmax or float(self.time.max()) + dt
+        nbin = int(np.ceil(tmax / dt))
+        idx = np.minimum((self.time / dt).astype(int), nbin - 1)
+        E = self.energy(liner)
+        H = np.zeros((E.shape[1], nbin))
+        for b in range(E.shape[1]):
+            H[b] = np.bincount(idx, weights=E[:, b], minlength=nbin)
+        return H, np.arange(nbin) * dt
+
+    def rt60(self, liner, lo=-5.0, hi=-35.0, source="global"):
+        """대역별 T30 (s): 감쇠 곡선 Schroeder 적분의 lo~hi dB 기울기.
+
+        source="global"이면 전역 감쇠(기본, 안정적), "receiver"면 수신 구 검출 히스토그램.
+        """
+        if source == "global":
+            H = self.global_decay(liner)
+            t = np.arange(H.shape[1]) * self.dt
+        else:
+            H, t = self.histogram(liner, self.dt)
+        out = np.zeros(H.shape[0])
+        for b in range(H.shape[0]):
+            sch = np.cumsum(H[b][::-1])[::-1]
+            if sch[0] <= 0:
+                out[b] = np.nan
+                continue
+            sch_db = 10 * np.log10(np.maximum(sch / sch[0], 1e-30))
+            m = (sch_db <= lo) & (sch_db >= hi)
+            if m.sum() < 3:
+                out[b] = np.nan
+                continue
+            k = np.polyfit(t[m], sch_db[m], 1)[0]
+            out[b] = -60.0 / k if k < 0 else np.nan
+        return out
+
+    def calibrate(self, rt60_500, lo=0.0, hi=1.0):
+        """레이트레이싱 500 Hz T30이 목표가 되는 지붕 라이너 비율. 반환 (비율, 대역 T30, 도달 여부)."""
+        f = lambda s: self.rt60(s)[geo.I500]
+        if f(lo) < rt60_500:
+            return lo, self.rt60(lo), False
+        if f(hi) > rt60_500:
+            return hi, self.rt60(hi), False
+        for _ in range(30):
+            mid = 0.5 * (lo + hi)
+            if f(mid) > rt60_500:
+                lo = mid
+            else:
+                hi = mid
+        s = 0.5 * (lo + hi)
+        return s, self.rt60(s), True
+
+    def tail_ir(self, liner, rng, T, q=None, order=ORDER, t_x=0.15, dt_dir=0.05):
+        """후기·산란 성분 앰비소닉 IR (C, T): 방향별로 성형한 잡음.
+
+        세기: t_x까지는 수신 구 검출 히스토그램, 그 뒤는 전역 감쇠 곡선을 검출 세기에 맞춰 늘인 것
+        (늦은 시간 검출은 표본이 적어 들쭉날쭉하므로). 방향: t_x까지는 dt_dir 칸별 64방향 비율,
+        그 뒤는 t_x 이후 검출 전체의 평균 비율.
+        q를 주면 대역 에너지를 1/Q로 줄인다 (PA 지향성 평균, venue.py와 같은 근사).
+        """
+        from .venue import band_weights
+        dt = self.dt
+        E = self.energy(liner)
+        Gd = self.global_decay(liner)
+        if q is not None:
+            qq = np.asarray(q, float)
+            E = E / qq[None, :]
+            Gd = Gd / qq[:, None]
+        nb = E.shape[1]
+        az, el = fib_sphere(N_DIRS)
+        dv = np.c_[np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)]
+        # 검출 방향(방 좌표) → 청취자 기준 가장 가까운 방향 칸. 정면 = -x, 왼쪽 = -y
+        lv = np.c_[-self.dirs[:, 0], -self.dirs[:, 1], self.dirs[:, 2]]
+        kdir = np.argmax(lv @ dv.T, axis=1)
+        nbin = int(np.ceil(T / FS / dt))
+        tb = np.minimum((self.time / dt).astype(int), nbin - 1)
+        nx = int(round(t_x / dt))
+        ncb = int(np.ceil(t_x / dt_dir)) + 1                    # 마지막 칸 = t_x 이후 평균
+        cb = np.minimum((self.time / dt_dir).astype(int), ncb - 1)
+        Y = sh(order, az, el)                                   # (방향, C)
+        W = band_weights(np.fft.rfftfreq(T, 1 / FS))
+        noise = rng.standard_normal((N_DIRS, T))
+        spb = dt * FS
+        t_s = np.arange(T) / FS
+        centers = (np.arange(nbin) + 0.5) * dt
+        C = n_channels(order)
+        spec = np.zeros((C, T // 2 + 1), complex)
+        for b in range(nb):
+            H = np.bincount(tb, weights=E[:, b], minlength=nbin)[:nbin]
+            g = np.zeros(nbin)
+            m = min(nbin, Gd.shape[1])
+            g[:m] = Gd[b, :m]
+            # 검출과 전역 감쇠의 비율을 t_x 뒤 0.3 s 구간에서 맞춘다
+            win = slice(nx, min(nbin, nx + int(round(0.3 / dt))))
+            A = H[win].sum() / max(g[win].sum(), 1e-30)
+            Hs = np.where(np.arange(nbin) < nx, H, A * g)
+            D = np.zeros((ncb, N_DIRS))
+            np.add.at(D, (cb, kdir), E[:, b])
+            D = D + 1e-3 * D.sum(axis=1, keepdims=True) / N_DIRS + 1e-30
+            frac = D / D.sum(axis=1, keepdims=True)
+            env = np.interp(t_s, centers, Hs / spb, left=0.0)
+            if len(self.time):
+                env[t_s < self.time.min()] = 0.0
+            fr = frac[np.minimum((t_s / dt_dir).astype(int), ncb - 1)]   # (T, 방향)
+            sig = (np.sqrt(env)[None, :] * np.sqrt(fr.T)) * noise          # (방향, T)
+            x = Y.T @ sig                                                  # (C, T)
+            # 대역 값은 "그 대역에서의 광대역 세기"이므로 대역 필터만 곱한다 (모든 대역 합 = 1)
+            spec += np.fft.rfft(x, axis=-1) * W[b][None, :]
+        return np.fft.irfft(spec, T, axis=-1)
+
+
+class RayTracer:
+    def __init__(self, mesh, materials=geo.MATERIALS, n_rays=100_000, r_rec=3.0, tmax=4.0,
+                 air_db_per_m=geo.AIR_DB_PER_M, scatter_band=4, skip_order=2, max_det=32,
+                 dt=0.01, max_roof=63, n_chunks=64):
+        self.mesh = mesh
+        self.materials = materials
+        self.n_rays = int(n_rays)
+        self.r_rec = float(r_rec)
+        self.tmax = float(tmax)
+        self.air = air_db_per_m
+        self.skip_order = skip_order
+        self.max_det = max_det
+        self.dt = dt
+        self.max_roof = max_roof
+        self.n_chunks = n_chunks
+        t = mesh.tri
+        self.v0 = np.ascontiguousarray(t[:, 0])
+        self.e1 = np.ascontiguousarray(t[:, 1] - t[:, 0])
+        self.e2 = np.ascontiguousarray(t[:, 2] - t[:, 0])
+        self.nrm = np.ascontiguousarray(mesh.normals)
+        names = mesh.material
+        self.is_roof = np.array([m == "roof" for m in names])
+        nb = len(geo.BANDS)
+        self.keep = np.ones((len(names), nb))
+        self.scat = np.zeros(len(names))
+        for i, m in enumerate(names):
+            if m == "roof":
+                s = materials["roof_liner"]["scatter"]
+            else:
+                self.keep[i] = 1.0 - geo.band_alpha(m, 0.0, materials)
+                s = materials[m]["scatter"]
+            # 광선 경로는 대역과 무관해야 하므로 산란 확률은 한 대역(기본 1 kHz) 값을 쓴다
+            self.scat[i] = s[scatter_band]
+
+    def run(self, src, listener, seed=0):
+        dist, dirs, roof, gain, ovf, G = _trace(
+            np.asarray(src, float), np.asarray(listener, float), self.r_rec,
+            self.v0, self.e1, self.e2, self.nrm, self.scat, self.keep, self.is_roof,
+            self.n_rays, self.tmax * C_SOUND, int(seed), int(self.skip_order), int(self.max_det),
+            int(self.n_chunks), self.dt * C_SOUND, int(self.max_roof))
+        m = dist >= 0
+        return Detections(dist[m], dirs[m], roof[m], gain[m], self.n_rays, self.r_rec,
+                          self.materials, self.air, ovf.sum(), G.sum(axis=0), self.dt)
+
+
+def arena_irs(cfg=None, rt60_500=2.3, rng=None, q=None, n_rays=100_000, seed=None, ir_seconds=None,
+              log=None):
+    """PA 좌/우 → 청취 위치 3차 앰비소닉 IR 두 개 = 이미지 소스 초기 반사 + 레이트레이싱 잔향.
+
+    지붕 라이너 비율은 레이트레이싱 500 Hz T30이 rt60_500이 되도록 정한다. 닿지 못하면 가장 가까운 끝값을
+    쓰고 report["reached"] = False로 알린다. 난수는 rng 하나에서만 뽑는다 (같은 시드 = 같은 결과).
+    반환 (irs, delays[샘플], report).
+    """
+    from .ism import ImageSourceModel
+    from .venue import DEFAULT_VENUE
+    cfg = cfg or geo.load_arena()
+    rng = rng if rng is not None else np.random.default_rng(0)
+    q = DEFAULT_VENUE["pa_q"] if q is None else q
+    seed = int(rng.integers(2 ** 31)) if seed is None else seed
+    mesh = geo.build_mesh(cfg)
+    tracer = RayTracer(mesh, n_rays=n_rays)
+    dets = [tracer.run(cfg[k], cfg["seat"], seed + i) for i, k in enumerate(("pa_left", "pa_right"))]
+    # 두 음원 검출을 함께 써서 보정 (대칭이라 거의 같다)
+    liner, rt, ok = dets[0].calibrate(rt60_500)
+    T = int((ir_seconds or tracer.tmax) * FS)
+    ism = ImageSourceModel(mesh, liner=liner)
+    irs, delays = [], []
+    for k, det in zip(("pa_left", "pa_right"), dets):
+        early, arr = ism.early_ir(cfg[k], cfg["seat"], T, q=q)
+        tail = det.tail_ir(liner, rng, T, q=q)
+        irs.append(early + tail)
+        d0 = float(np.linalg.norm(np.asarray(cfg[k]) - np.asarray(cfg["seat"])))
+        delays.append(int(d0 / C_SOUND * FS))
+    report = {"roof_liner_fraction": float(liner), "reached": bool(ok),
+              "rt60_raytrace": [float(x) for x in rt]}
+    if log:
+        log(f"[공연장] 3D 아레나 | 지붕 라이너 {liner:.2f} | 레이트레이싱 RT60 500Hz {rt[geo.I500]:.2f}s"
+            + ("" if ok else f" (목표 {rt60_500:.2f}s에 못 닿음)"))
+    return irs, delays, report
+
+
+def summary(cfg=None, rt60_500=2.3, n_rays=100_000, seed=0):
+    """중앙 좌석(PA 왼쪽 음원) 레이트레이싱 RT60과 Eyring 비교, 라이너 비율 재보정."""
+    cfg = cfg or geo.load_arena()
+    mesh = geo.build_mesh(cfg)
+    det = RayTracer(mesh, n_rays=n_rays).run(cfg["pa_left"], cfg["seat"], seed)
+    liner_e, rt_e, ok_e = geo.calibrate_roof(mesh, rt60_500)
+    liner_r, rt_r, ok_r = det.calibrate(rt60_500)
+    r = lambda a: [round(float(x), 2) for x in a]
+    return {
+        "rays": n_rays, "detections": int(len(det.dist)), "overflow": det.overflow,
+        "target_rt60_500": rt60_500,
+        "eyring": {"liner": round(float(liner_e), 3), "reached": bool(ok_e), "rt60": r(rt_e)},
+        "raytrace_at_eyring_liner": r(det.rt60(liner_e)),
+        "raytrace_bare_membrane": r(det.rt60(0.0)),
+        "raytrace_full_liner": r(det.rt60(1.0)),
+        "raytrace_calibrated": {"liner": round(float(liner_r), 3), "reached": bool(ok_r),
+                                "rt60": r(rt_r)},
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="arena360.raytrace",
+                                 description="중앙 좌석 레이트레이싱 RT60, Eyring 비교와 지붕 보정")
+    ap.add_argument("--arena", help="형상 설정 JSON (geometry.DEFAULT_ARENA 키 덮어쓰기)")
+    ap.add_argument("--rt60", type=float, default=2.3, help="500 Hz 만석 RT60 목표 (s, 기본 2.3)")
+    ap.add_argument("--rays", type=int, default=100_000, help="광선 수 (기본 100,000)")
+    ap.add_argument("--seed", type=int, default=0)
+    a = ap.parse_args(argv)
+    cfg = geo.load_arena(json.load(open(a.arena, encoding="utf-8")) if a.arena else None)
+    print(json.dumps(summary(cfg, a.rt60, a.rays, a.seed), ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

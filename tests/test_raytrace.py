@@ -1,0 +1,83 @@
+import numpy as np
+import pytest
+
+from arena360 import geometry as g
+from arena360.analysis import decay_time
+from arena360.dsp import C_SOUND, FS
+from arena360.raytrace import RayTracer, arena_irs
+
+BOX = (30.0, 20.0, 10.0)
+SRC, LIS = [5.0, 10.0, 5.0], [20.0, 10.0, 5.0]
+NO_AIR = [0.0] * 9
+
+
+def box_materials(alpha, scatter):
+    return {"wall": {"alpha": [alpha] * 9, "scatter": [scatter] * 9}}
+
+
+def test_direct_energy_is_one_over_r_squared():
+    # 에너지 단위: 직접음 = 1/d² (IR 진폭 제곱 합과 같은 단위)
+    rt = RayTracer(g.box_mesh(*BOX), box_materials(0.99, 0.0), n_rays=200_000, r_rec=1.0,
+                   tmax=0.2, skip_order=-1, air_db_per_m=NO_AIR)
+    det = rt.run(SRC, LIS, seed=3)
+    E = det.energy(0.0)[:, 4]
+    direct = E[det.time < 15.5 / C_SOUND].sum()
+    assert abs(direct * 15.0 ** 2 - 1.0) < 0.15
+
+
+def test_diffuse_box_matches_eyring():
+    a = 0.3
+    rt = RayTracer(g.box_mesh(*BOX), box_materials(a, 1.0), n_rays=20_000, r_rec=2.0, tmax=3.0,
+                   air_db_per_m=NO_AIR)
+    det = rt.run(SRC, LIS, seed=1)
+    V = np.prod(BOX)
+    S = 2 * (BOX[0] * BOX[1] + BOX[0] * BOX[2] + BOX[1] * BOX[2])
+    eyring = 0.161 * V / (-S * np.log(1 - a))
+    assert abs(det.rt60(0.0)[4] - eyring) / eyring < 0.12
+
+
+def test_low_order_specular_paths_left_to_ism():
+    # 정반사만 하는 상자에서는 3차 이상 경로만 기록된다 (0~2차는 ism.py 몫)
+    from arena360.venue import Venue, load_venue
+    rt = RayTracer(g.box_mesh(*BOX), box_materials(0.1, 0.0), n_rays=50_000, r_rec=1.0, tmax=0.5,
+                   air_db_per_m=NO_AIR)
+    det = rt.run(SRC, LIS, seed=2)
+    v = Venue(load_venue({"room": list(BOX), "pa_left": SRC, "seat": LIS}))
+    pos, k = v.image_sources(np.array(SRC), 3)
+    d3 = np.linalg.norm(pos[k == 3] - np.array(LIS), axis=1).min()
+    assert det.dist.min() > d3 - 2.0                     # 수신 구 반경만큼 여유
+
+
+def test_same_seed_same_result():
+    rt = RayTracer(g.box_mesh(*BOX), box_materials(0.2, 0.5), n_rays=2_000, tmax=1.0)
+    a, b = rt.run(SRC, LIS, seed=5), rt.run(SRC, LIS, seed=5)
+    assert np.array_equal(a.dist, b.dist) and np.array_equal(a.G, b.G)
+
+
+@pytest.fixture(scope="module")
+def arena_det():
+    cfg = g.load_arena()
+    return cfg, RayTracer(g.build_mesh(cfg), n_rays=30_000).run(cfg["pa_left"], cfg["seat"], seed=0)
+
+
+def test_roof_liner_calibration(arena_det):
+    # 경로는 흡음과 무관 → 라이너 비율만 바꿔 다시 계산. 라이너가 많을수록 잔향이 짧다
+    _, det = arena_det
+    rt0, rt1 = det.rt60(0.0), det.rt60(1.0)
+    assert rt1[3] < rt0[3]
+    liner, rt, ok = det.calibrate(1.6)
+    assert ok and 0 < liner < 1 and abs(rt[3] - 1.6) / 1.6 < 0.02
+
+
+def test_arena_irs_shape_symmetry_and_decay():
+    irs, delays, rep = arena_irs(rt60_500=1.6, rng=np.random.default_rng(0), n_rays=20_000,
+                                 ir_seconds=3.0)
+    assert len(irs) == 2 and irs[0].shape == (16, 3 * FS)
+    assert delays[0] == delays[1]
+    e = [np.sum(ir[0] ** 2) for ir in irs]
+    assert abs(e[0] - e[1]) / e[0] < 0.15                 # 좌우 대칭
+    # 직접음이 제자리에 있다
+    assert abs(int(np.argmax(np.abs(irs[0][0]))) - delays[0]) <= 2
+    # 왼쪽 PA → 앰비소닉 Y(ACN 1) 채널 직접음이 + (왼쪽)
+    assert irs[0][1][delays[0]] > 0 > irs[1][1][delays[1]]
+    assert rep["reached"]
