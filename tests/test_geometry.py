@@ -23,19 +23,23 @@ def test_normals_point_into_air(mesh):
     # 각 면 중심에서 법선 방향으로 조금 나간 점은 공기 영역 안이어야 한다 (반직선 교차 판정)
     n, c = mesh.normals, mesh.centroids
     probes = c + 0.05 * n
+    obs = g.obstacles(g.load_arena())
     for i, p in enumerate(probes):
         if p[2] < 0.0 or mesh.contains(p):
             continue
-        # 무대·스크린 밑에 깔린 플로어 면, 스크린에 맞붙은 무대 뒷면만 예외
-        assert mesh.material[i] in ("audience_floor", "floor_empty", "stage", "led_screen"), (i, c[i])
+        # 무대·스크린에 덮이거나 맞붙은 면(플로어, 난간, 무대 윗면, 난간에 붙은 무대 옆면)만 예외
+        if mesh.material[i] == "stage" and np.hypot(p[0], p[1]) > g.load_arena()["floor_radius"] - 0.5:
+            continue
+        assert any(o["z0"] - 0.1 <= p[2] <= o["z1"] + 0.1 and g.in_polygon(o["plan"], p[0], p[1])
+                   for o in obs), (i, mesh.material[i], c[i])
 
 
 def test_probe_points_outside_are_rejected(cfg, mesh):
     assert mesh.contains(cfg["seat"])
     assert not mesh.contains([0.0, 0.0, -1.0])            # 바닥 아래
     assert not mesh.contains([0.0, 0.0, cfg["apex"] + 1])  # 지붕 위
-    x0, x1, hw, h = cfg["stage"]
-    assert not mesh.contains([(x0 + x1) / 2, 0.0, h / 2])  # 무대 데크 속
+    st = cfg["stage"]
+    assert not mesh.contains([st["front_x"] - 3.0, 0.0, st["height"] / 2])  # 무대 데크 속
 
 
 def test_volume_matches_revolved_profile(cfg, mesh):
@@ -50,35 +54,54 @@ def test_volume_matches_revolved_profile(cfg, mesh):
         upper = [(q[0], q[1]) for q in pts[k:]]
         h = np.array([g._interp_profile(upper, x) - g._interp_profile(lower, x) for x in r])
         V += np.sum(r * h) * (r[1] - r[0]) * 2 * np.pi / M
-    for x0, x1, y0, y1, z0, z1 in g.obstacles(cfg):
-        V -= (x1 - x0) * (y1 - y0) * (z1 - z0)
+    for ob in g.obstacles(cfg):
+        V -= g.polygon_area(ob["plan"]) * (ob["z1"] - ob["z0"])
     assert abs(mesh.volume() - V) / V < 0.02
 
 
 def test_area_by_material_adds_up(mesh):
     assert abs(sum(mesh.area_by_material().values()) - mesh.areas.sum()) < 1e-6
-    assert {"audience_seated", "audience_floor", "roof", "led_screen", "seats_empty"} <= set(mesh.material)
+    assert {"audience_seated", "audience_floor", "roof", "led_screen", "stage"} <= set(mesh.material)
     assert "drape" not in set(mesh.material)
 
 
+def test_bowl_is_symmetric(cfg, mesh):
+    # 360도 대칭: 어느 방위든 단면이 같고, 기본 설정은 무대 뒤 객석도 관객
+    base = g.profile(cfg, 0.0)
+    for ph in np.linspace(0, 2 * np.pi, 13):
+        assert g.profile(cfg, ph) == base
+    assert "seats_empty" not in set(mesh.material)
+
+
+def test_stage_spans_floor_edge(cfg):
+    # 무대 앞선 양 끝이 플로어 끝(1·15구역 앞)에 닿는다
+    st = next(o for o in g.obstacles(cfg) if o["material"] == "stage")
+    plan = st["plan"]
+    assert np.isclose(plan[:, 0].max(), cfg["stage"]["front_x"], atol=0.05)
+    r = np.hypot(plan[:, 0], plan[:, 1])
+    assert np.all(r < cfg["floor_radius"]) and np.all(r > cfg["floor_radius"] - 0.5)
+    assert 2 * plan[:, 1].max() > 35.0                        # 앞선 폭
+
+
 def test_screen_is_vertical_and_fits(cfg, mesh):
-    # 무대 뒤 스크린: 앞면이 바닥에 수직이고 관객 쪽(+x)을 본다, 객석과 겹치지 않는다
+    # 스크린: 앞면이 바닥에 수직이고 관객 쪽(+x)을 본다, 무대 위에 서고 꼭대기는 처마와 비슷
     scr = mesh.material == "led_screen"
     n = mesh.normals[scr]
     front = n[:, 0] > 0.99
     assert front.any() and np.allclose(n[front][:, 2], 0)
-    x0, x1, hw, h = cfg["screen"]
-    assert np.hypot(x0, hw) < g.floor_radius_at(cfg, np.arctan2(hw, x0))   # 플로어 위에 선다
-    assert cfg["eave"] - 2.0 <= h < cfg["eave"]                               # 처마 높이와 비슷
-    sx0, sx1, shw, _ = cfg["stage"]
-    assert hw == shw and x1 == sx0                                            # 무대 폭, 무대 뒤
+    ob = next(o for o in g.obstacles(cfg) if o["material"] == "led_screen")
+    assert ob["z0"] == cfg["stage"]["height"]
+    assert cfg["eave"] - 2.0 <= ob["z1"] < cfg["eave"]
+    for x, y in ob["plan"]:
+        assert np.hypot(x, y) < cfg["floor_radius"] + 1.0     # 객석 위로 크게 삐져나가지 않는다
 
 
-def test_pa_top_near_eave(cfg):
+def test_pa_at_stage_front_and_standing_edges(cfg):
     for key in ("pa_left", "pa_right"):
-        top = cfg[key][2] + cfg["pa_length"] / 2
-        assert abs(top - cfg["eave"]) <= 2.0
-        assert abs(cfg[key][1]) > cfg["screen"][2]                           # 스크린 바깥쪽
+        x, y, z = cfg[key]
+        assert x == cfg["stage"]["front_x"]                     # 앞뒤: 무대 맨 앞
+        assert 18.0 <= abs(y) <= 22.0                           # 좌우: 스탠딩 구역 끝
+        assert abs(z + cfg["pa_length"] / 2 - cfg["eave"]) <= 2.0
 
 
 def test_roof_curvature_kept(cfg):
