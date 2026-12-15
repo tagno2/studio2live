@@ -53,6 +53,13 @@ python -m arena360.geometry --rt60 1.8 --stl arena.stl --svg section.svg --plan 
 
 ![평면](docs/arena_plan.svg)
 
+초기 반사(2차 이미지 소스, 가시성 검사)는 `arena360/ism.py`가 계산합니다. PA 좌우에서 중앙 좌석까지의
+경로 수와 500 Hz 기준 큰 반사(지연, 직접음 대비 레벨, 방향, 반사면)를 보려면:
+
+```bash
+python -m arena360.ism --rt60 1.8
+```
+
 ## 테스트
 
 ```bash

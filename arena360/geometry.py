@@ -3,7 +3,8 @@
 B안 1단계. 공연장 IR 계산(이미지 소스·레이트레이싱)이 쓸 삼각형 메시를 만든다.
 아직 렌더링 경로(`venue.py`)에는 연결하지 않는다.
 
-좌표(방 기준, m): 원점 = 플로어 중앙 바닥, x = 무대 반대쪽(무대는 -x 끝), y = 왼쪽, z = 위.
+좌표(방 기준, m): 원점 = 플로어 중앙 바닥, x = 무대 반대쪽(무대는 -x 끝), z = 위.
+청취자가 무대(-x)를 바라보면 왼쪽이 -y다 (venue.py의 방 좌표와 같은 관례).
 청취자(+x를 등지고 -x 무대를 보는 방향)는 원점 위 귀 높이에 있다.
 
 공개된 KSPO돔 값은 지붕 경간 120 m, 정점 높이 29.4 m뿐이다(Structurae).
@@ -88,8 +89,8 @@ DEFAULT_ARENA = {
     "seat": [0.0, 0.0, 1.2],   # 청취 위치: 플로어 중앙 (확정 결정)
     # PA 라인어레이: 앞뒤는 무대 맨 앞, 좌우는 스탠딩 구역 끝(배치도: 중앙에서 약 ±20 m).
     # 좌표는 어레이 중심, 꼭대기 = z + 길이/2 = 22 m
-    "pa_left": [-17.5, 20.0, 16.0],
-    "pa_right": [-17.5, -20.0, 16.0],
+    "pa_left": [-17.5, -20.0, 16.0],     # 무대를 본 청취자의 왼쪽 = -y
+    "pa_right": [-17.5, 20.0, 16.0],
     "pa_length": 12.0,
 }
 
@@ -284,7 +285,7 @@ def obstacles(cfg):
         fx, h = st["front_x"], st["height"]
         r = cfg["floor_radius"] * np.cos(np.pi / cfg["segments"]) - 0.01
         th = np.arccos(-fx / r)
-        arc = np.linspace(np.pi - th, np.pi + th, 25)          # 반시계: 왼쪽 앞 → 뒤 → 오른쪽 앞
+        arc = np.linspace(np.pi - th, np.pi + th, 25)          # 반시계: +y 앞 → 뒤 → -y 앞
         plan = np.c_[r * np.cos(arc), r * np.sin(arc)]
         out.append({"plan": plan, "z0": 0.0, "z1": h, "material": "stage"})
     sc = cfg.get("screen")
@@ -308,6 +309,12 @@ def in_polygon(plan, x, y):
     q = np.roll(p, -1, axis=0)
     cross = (q[:, 0] - p[:, 0]) * (y - p[:, 1]) - (q[:, 1] - p[:, 1]) * (x - p[:, 0])
     return bool(np.all(cross >= -1e-9))
+
+
+def box_mesh(L, W, H, material="wall"):
+    """[0, L]×[0, W]×[0, H] 직육면체 방 (법선 안쪽). venue.py 슈박스와 비교하는 테스트용."""
+    bv, sf = _prism([[0, 0], [L, 0], [L, W], [0, W]], 0.0, H)
+    return Mesh(bv, sf[:, ::-1], [material] * len(sf), [False] * len(sf))
 
 
 def build_mesh(cfg=None):
@@ -534,8 +541,8 @@ def plan_svg(cfg, path, scale=6.0):
     R = cfg["radius"]
     W = (2 * R + 10) * scale
 
-    def xy(x, y):          # 무대(-x)를 위로, 왼쪽(+y)을 화면 왼쪽으로
-        return (-y + R + 5) * scale, (x + R + 5) * scale
+    def xy(x, y):          # 무대(-x)를 위로, 청취자의 왼쪽(-y)을 화면 왼쪽으로
+        return (y + R + 5) * scale, (x + R + 5) * scale
 
     phis = np.linspace(0, 2 * np.pi, 361)
 
