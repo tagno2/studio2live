@@ -36,6 +36,7 @@ class Options:
     pa_model: str = "array"     # arena 전용: "array" = 라인어레이+서브, "point" = 점음원 + 1/Q 근사
     rays: int = 100_000         # arena 레이트레이싱 광선 수 (음원 묶음당)
     arena_overrides: dict = field(default_factory=dict)   # geometry.DEFAULT_ARENA 덮어쓰기
+    hrtf: str = "ku100"         # "ku100" (기본, 못 구하면 sphere), "sphere", 또는 SOFA 파일 경로
     venue_overrides: dict = field(default_factory=dict)
     seed: int = 7
 
@@ -92,7 +93,8 @@ def render(mix, opt: Options, log=print):
     direct = min(delays) - d0
 
     # 4) 바이노럴: IR을 먼저 디코딩 (위 메모 참고)
-    brirs = [binaural.decode(ir, venue.order) for ir in irs]
+    hrtf = binaural.resolve(opt.hrtf, log=log)
+    brirs = [binaural.decode(ir, venue.order, hrtf=hrtf) for ir in irs]
 
     pre, post = int(opt.pre * FS), int(opt.post * FS)
     total = pre + N + post
@@ -113,7 +115,7 @@ def render(mix, opt: Options, log=print):
             rec = load_any(opt.crowd_file)
             log(f"[관객] 녹음 사용: {opt.crowd_file}")
         segs = build_crowd(total, song_start, song_end, venue, rng, recording=rec)
-        dec = [(a, binaural.decode(s, venue.order)) for a, s in segs]
+        dec = [(a, binaural.decode(s, venue.order, hrtf=hrtf)) for a, s in segs]
         ref = next((b for a, b in dec if a == song_end), dec[-1][1] if dec else None)
         if ref is not None:
             ref_rms = np.sqrt(np.mean(ref[:, : 5 * FS] ** 2)) + 1e-12
@@ -130,6 +132,7 @@ def render(mix, opt: Options, log=print):
     rep = {
         "venue_model": "ir_file" if opt.ir_file else opt.venue_model,
         "arena": arena_rep,
+        "hrtf": "sphere" if hrtf == "sphere" else "sofa:" + hrtf.split("/")[-1],
         "rt60_500": float(venue.rt[3]),
         "song_start_s": song_start / FS,
         "song_end_s": song_end / FS,

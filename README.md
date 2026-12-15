@@ -41,6 +41,7 @@ python -m arena360 input.wav output.wav
 | `--ir` | | 외부 AmbiX 공연장 IR (시뮬레이션 대신) |
 | `--arena` | | 3D 형상 설정 JSON (`arena360/geometry.py`의 `DEFAULT_ARENA` 키 덮어쓰기) |
 | `--venue` | | 슈박스 공연장 설정 JSON (`arena360/venue.py`의 `DEFAULT_VENUE` 키 덮어쓰기) |
+| `--hrtf` | ku100 | `ku100` = Neumann KU100 더미헤드 실측 HRTF + MagLS(처음 실행 때 약 3.4 MB 내려받음), `sphere` = 구형 머리 모델, 또는 SOFA 파일 경로 |
 | `--seed` | 7 | 같은 시드면 같은 결과 |
 
 합성 테스트 음원으로 바로 해 보기:
@@ -90,6 +91,18 @@ PA는 `arena360/pa_array.py`의 흔한 대형 아레나 배치를 가정합니�
 ```bash
 python -m arena360.pa_array      # 묶음별 위치, 좌석 기준 지향 계수 Q
 ```
+
+## HRTF와 출처 표시
+
+기본 HRTF는 TH Köln의 Neumann KU100 측정 데이터입니다. 처음 실행할 때 `~/.cache/arena360/HRIR_L2702.sofa`로
+내려받고, 인터넷이 막힌 곳에서는 그 파일을 직접 넣거나 `ARENA360_HRTF=/경로/HRIR_L2702.sofa`로 지정하면 됩니다.
+파일을 못 찾으면 구형 머리 모델로 대신하고 로그에 알립니다.
+
+> B. Bernschütz, "A Spherical Far Field HRIR/HRTF Compilation of the Neumann KU 100", AIA-DAGA 2013.
+> TH Köln. [doi:10.5281/zenodo.3928297](https://zenodo.org/records/3928297).
+
+라이선스는 zenodo 페이지에 CC BY 3.0, 파일 메타데이터에 CC BY-SA 3.0으로 적혀 있습니다. 이 HRTF로 만든
+음원을 배포할 때는 위 출처를 함께 적고, HRTF 파일이나 거기서 만든 필터를 배포할 때는 같은 라이선스로 공개하세요.
 
 ## 테스트
 
