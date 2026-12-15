@@ -24,7 +24,7 @@ class Options:
     rt60: float = 2.0          # 500 Hz 만석 RT60 목표 (s). 2026-12-15 결정으로 2.3 → 2.0
     wet: float = 1.0           # 반사·잔향 레벨 배율
     width: float = 0.75        # PA 스테레오 폭 (1 = 원본)
-    crowd: bool = True
+    crowd: bool = False        # 2026-12-15 사용자 결정: 합성 환호가 기계음처럼 들려 기본 꺼짐
     crowd_db: float = -6.0     # 곡 끝 환호 레벨 (곡 RMS 대비 dB)
     crowd_file: str | None = None
     pre: float = 4.0           # 곡 시작 전 관객 환호 구간 (s)
@@ -32,6 +32,10 @@ class Options:
     lufs: float = -14.0
     true_peak: float = -1.0
     ir_file: str | None = None  # 외부 AmbiX IR (지정 시 시뮬레이션 대신)
+    venue_model: str = "arena"  # "arena" = 3D 원형 볼 (B안), "shoebox" = 이전 직육면체 근사
+    pa_model: str = "array"     # arena 전용: "array" = 라인어레이+서브, "point" = 점음원 + 1/Q 근사
+    rays: int = 100_000         # arena 레이트레이싱 광선 수 (음원 묶음당)
+    arena_overrides: dict = field(default_factory=dict)   # geometry.DEFAULT_ARENA 덮어쓰기
     venue_overrides: dict = field(default_factory=dict)
     seed: int = 7
 
@@ -45,10 +49,15 @@ def _last_active(x, floor_db=-50.0):
 def render(mix, opt: Options, log=print):
     """스테레오 믹스 (2, N) @48k → 바이노럴 마스터 (2, M), 보고용 dict."""
     rng = np.random.default_rng(opt.seed)
+    # 관객 확산 잔향은 venue_model과 상관없이 슈박스 Venue의 확산 잔향 함수를 쓴다 (같은 RT60)
     venue = Venue(load_venue(opt.venue_overrides), rt60_500=opt.rt60)
     C = n_channels(venue.order)
-    log(f"[공연장] {venue.cfg['name']} | 체적 {venue.V / 1000:.0f}k m³ | RT60 500Hz {venue.rt[3]:.2f}s"
-        f" | 좌석 {venue.cfg['seat']}")
+    if opt.venue_model not in ("arena", "shoebox"):
+        raise ValueError(f"알 수 없는 venue_model: {opt.venue_model}")
+    if opt.venue_model == "shoebox" and not opt.ir_file:
+        log(f"[공연장] {venue.cfg['name']} | 체적 {venue.V / 1000:.0f}k m³ | RT60 500Hz {venue.rt[3]:.2f}s"
+            f" | 좌석 {venue.cfg['seat']}")
+    arena_rep = None
 
     # 1) 라이브 PA 처리
     pa = pa_process(mix, width=opt.width)
@@ -61,6 +70,18 @@ def render(mix, opt: Options, log=print):
         ir = np.vstack([ir, np.zeros((max(0, C - ir.shape[0]), ir.shape[1]))])[:C]
         irs, delays = [ir, ir], [0, 0]
         log(f"[IR] 외부 앰비소닉 IR 사용: {opt.ir_file}")
+    elif opt.venue_model == "arena":
+        from . import geometry as geo
+        from .ism import to_listener_angles
+        from .raytrace import arena_irs
+        acfg = geo.load_arena(opt.arena_overrides)
+        irs, delays, arena_rep = arena_irs(acfg, opt.rt60, rng, n_rays=opt.rays, log=log,
+                                           pa_model=opt.pa_model, wet=opt.wet)
+        seat = np.asarray(acfg["seat"], float)
+        for name, key in (("PA L", "pa_left"), ("PA R", "pa_right")):
+            d = np.asarray(acfg[key], float) - seat
+            az, el = to_listener_angles(d)
+            log(f"[음원] {name}: 방위 {az:+.0f}°, 고각 {el:+.0f}°, 거리 {np.linalg.norm(d):.1f} m")
     else:
         irs, delays = venue.pa_irs(rng, wet=opt.wet)
         for name, key in (("PA L", "pa_left"), ("PA R", "pa_right")):
@@ -107,6 +128,8 @@ def render(mix, opt: Options, log=print):
     # 5) 마스터링
     y = master(out, opt.lufs, opt.true_peak)
     rep = {
+        "venue_model": "ir_file" if opt.ir_file else opt.venue_model,
+        "arena": arena_rep,
         "rt60_500": float(venue.rt[3]),
         "song_start_s": song_start / FS,
         "song_end_s": song_end / FS,
