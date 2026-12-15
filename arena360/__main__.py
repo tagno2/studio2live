@@ -13,7 +13,7 @@ def main(argv=None):
         description="스튜디오 스테레오 믹스 wav → 15,000석 아레나 중앙 좌석 바이노럴 라이브 wav")
     ap.add_argument("input", help="입력 스테레오 믹스 wav (모노는 복제, 48 kHz가 아니면 변환)")
     ap.add_argument("output", help="출력 바이노럴 wav (48 kHz / 24bit)")
-    ap.add_argument("--rt60", type=float, default=2.3, help="500 Hz 잔향 시간 (s, 계획 범위 2.0~2.7, 기본 2.3)")
+    ap.add_argument("--rt60", type=float, default=2.0, help="500 Hz 만석 잔향 시간 (s, 기본 2.0)")
     ap.add_argument("--wet", type=float, default=1.0, help="반사·잔향 레벨 배율 (명료도 조절, 기본 1.0)")
     ap.add_argument("--width", type=float, default=0.75, help="PA 스테레오 폭 (1 = 원본, 기본 0.75)")
     ap.add_argument("--no-crowd", action="store_true", help="관객 소리 끄기")

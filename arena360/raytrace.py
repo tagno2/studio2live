@@ -374,7 +374,7 @@ class RayTracer:
                           self.materials, self.air, ovf.sum(), G.sum(axis=0), self.dt)
 
 
-def arena_irs(cfg=None, rt60_500=2.3, rng=None, q=None, n_rays=100_000, seed=None, ir_seconds=None,
+def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=None, ir_seconds=None,
               log=None):
     """PA 좌/우 → 청취 위치 3차 앰비소닉 IR 두 개 = 이미지 소스 초기 반사 + 레이트레이싱 잔향.
 
@@ -410,7 +410,7 @@ def arena_irs(cfg=None, rt60_500=2.3, rng=None, q=None, n_rays=100_000, seed=Non
     return irs, delays, report
 
 
-def summary(cfg=None, rt60_500=2.3, n_rays=100_000, seed=0):
+def summary(cfg=None, rt60_500=2.0, n_rays=100_000, seed=0):
     """중앙 좌석(PA 왼쪽 음원) 레이트레이싱 RT60과 Eyring 비교, 라이너 비율 재보정."""
     cfg = cfg or geo.load_arena()
     mesh = geo.build_mesh(cfg)
@@ -434,7 +434,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="arena360.raytrace",
                                  description="중앙 좌석 레이트레이싱 RT60, Eyring 비교와 지붕 보정")
     ap.add_argument("--arena", help="형상 설정 JSON (geometry.DEFAULT_ARENA 키 덮어쓰기)")
-    ap.add_argument("--rt60", type=float, default=2.3, help="500 Hz 만석 RT60 목표 (s, 기본 2.3)")
+    ap.add_argument("--rt60", type=float, default=2.0, help="500 Hz 만석 RT60 목표 (s, 기본 2.0)")
     ap.add_argument("--rays", type=int, default=100_000, help="광선 수 (기본 100,000)")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)

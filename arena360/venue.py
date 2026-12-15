@@ -21,7 +21,7 @@ DEFAULT_VENUE = {
     "name": "Arena 15k (KSPO Dome class, approx.)",
     # 직육면체 근사 (m): x = 무대→후면, y = 좌우, z = 높이
     "room": [110.0, 90.0, 28.0],
-    # 만석 기준 대역별 RT60 형태 (s). 실제 값은 500 Hz가 --rt60(기본 2.3 s)이 되도록 비례 조정한다.
+    # 만석 기준 대역별 RT60 형태 (s). 실제 값은 500 Hz가 --rt60(기본 2.0 s)이 되도록 비례 조정한다.
     # 근거: 국내 대형 체육관 문헌(만석 추정 2.7 s @500 Hz) + 콘서트용 흡음 가정 → 목표 2.0~2.7 s
     "rt60_shape": [3.0, 2.8, 2.4, 2.1, 2.0, 1.8, 1.5, 1.1, 0.8],
     # 공기 흡음 (dB/m, 20°C / 50%RH 근사)
@@ -65,7 +65,7 @@ def load_venue(overrides=None):
 
 
 class Venue:
-    def __init__(self, cfg, rt60_500=2.3, order=ORDER):
+    def __init__(self, cfg, rt60_500=2.0, order=ORDER):
         self.cfg = cfg
         self.order = order
         self.dim = np.array(cfg["room"], float)

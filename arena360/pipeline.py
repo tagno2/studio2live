@@ -21,7 +21,7 @@ from .venue import Venue, load_venue
 
 @dataclass
 class Options:
-    rt60: float = 2.3          # 500 Hz 만석 RT60 목표 (s). 계획 범위 2.0~2.7
+    rt60: float = 2.0          # 500 Hz 만석 RT60 목표 (s). 2026-12-15 결정으로 2.3 → 2.0
     wet: float = 1.0           # 반사·잔향 레벨 배율
     width: float = 0.75        # PA 스테레오 폭 (1 = 원본)
     crowd: bool = True
