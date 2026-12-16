@@ -57,10 +57,18 @@ def _diffuse_eq(H, floor_db=-30.0):
     return H / dfe[None]
 
 
-def magls_filters(hrir, az, el, fs, order=ORDER, n=HRIR_LEN, f_cut=None):
+MAGLS_SHIFT = 64     # MagLS 필터 앞에 넣는 공통 지연 (표본). 아래 설명 참고
+
+
+def magls_filters(hrir, az, el, fs, order=ORDER, n=HRIR_LEN, f_cut=None, trans_oct=1.0):
     """HRIR 집합 → MagLS 앰비소닉 바이노럴 필터 (C, 2, n).
 
     hrir (M, 2, K) 방향별 HRIR, az/el 라디안 (청취자 좌표), fs 표본율. f_cut 기본 = N·c / (2π·8.75 cm).
+    trans_oct: f_cut을 가운데 둔 전환 폭 (옥타브). 이 구간에서 최소제곱 해와 MagLS 해를 코사인으로 섞는다.
+        칼같이 바꾸면 전환점 근처 방향별 오차가 커진다 (PA 방향 최대 3.8 → 2.1 dB).
+    최소제곱 해는 비인과(음의 시간) 성분이 있어 irfft 결과 끝에 감긴다 (KU100에서 에너지의 약 35%).
+    그대로 창을 씌우면 그 성분이 잘려 1~1.6 kHz가 +4 dB, 3~6 kHz가 -3 dB로 뒤틀리므로
+    (2026-12-16 보컬이 먹먹하다는 피드백의 주원인), 창을 씌우기 전에 MAGLS_SHIFT만큼 지연시켜 인과로 만든다.
     """
     hrir = np.asarray(hrir, float)
     if abs(fs - FS) > 0.5:
@@ -75,14 +83,19 @@ def magls_filters(hrir, az, el, fs, order=ORDER, n=HRIR_LEN, f_cut=None):
     P = np.linalg.pinv(Y)                                          # (C, M)
     f = np.fft.rfftfreq(n, 1 / FS)
     f_cut = f_cut or order * C_SOUND / (2 * np.pi * 0.0875)
+    lo, hi = f_cut / 2 ** (trans_oct / 2), f_cut * 2 ** (trans_oct / 2)
     F = np.zeros((Y.shape[1], 2, len(f)), complex)
     for k in range(len(f)):
-        if f[k] < f_cut or k == 0:
-            F[:, :, k] = P @ H[:, :, k]
-        else:
-            phase = np.angle(Y @ F[:, :, k - 1])                   # 아래 주파수 결과의 위상을 잇는다
-            F[:, :, k] = P @ (np.abs(H[:, :, k]) * np.exp(1j * phase))
-    return _window(np.fft.irfft(F, n, axis=-1), n)
+        ls = P @ H[:, :, k]
+        if f[k] <= lo or k == 0:
+            F[:, :, k] = ls
+            continue
+        phase = np.angle(Y @ F[:, :, k - 1])                       # 아래 주파수 결과의 위상을 잇는다
+        mag = P @ (np.abs(H[:, :, k]) * np.exp(1j * phase))
+        a = 1.0 if f[k] >= hi else 0.5 - 0.5 * np.cos(np.pi * np.log2(f[k] / lo) / np.log2(hi / lo))
+        F[:, :, k] = (1 - a) * ls + a * mag
+    h = np.roll(np.fft.irfft(F, n, axis=-1), MAGLS_SHIFT, axis=-1)
+    return _window(h, n)
 
 
 def _sphere_decoder(order, n):
@@ -126,6 +139,43 @@ def resolve(hrtf="ku100", log=None):
     if not Path(hrtf).is_file():
         raise FileNotFoundError(f"HRTF 파일이 없음: {hrtf}")
     return str(hrtf)
+
+
+@lru_cache(maxsize=4)
+def _hrir_set(n, key):
+    """확산음장 등화한 SOFA HRIR 집합 (M, 2, n) 시간 영역과 방향. MagLS 디코더와 같은 지연·창을 쓴다."""
+    from .hrtf import load_sofa
+    ir, az, el, fs = load_sofa(key)
+    if abs(fs - FS) > 0.5:
+        from fractions import Fraction
+        fr = Fraction(int(round(FS)), int(round(fs))).limit_denominator(1000)
+        ir = signal.resample_poly(ir, fr.numerator, fr.denominator, axis=-1)
+    H = _diffuse_eq(np.fft.rfft(ir[..., :n], n, axis=-1))
+    h = np.roll(np.fft.irfft(H, n, axis=-1), MAGLS_SHIFT, axis=-1)
+    return _window(h, n), np.asarray(az, float), np.asarray(el, float)
+
+
+@lru_cache(maxsize=2)
+def _sphere_dfe(n):
+    """구형 머리 디코더와 같은 가상 스피커 격자의 확산음장 크기 (2, F)."""
+    az, el = fib_sphere(max(50, 4 * (ORDER + 1) ** 2))
+    H = np.array([sphere_hrir(a, e, n) for a, e in zip(az, el)])
+    return uniform_filter1d(np.sqrt(np.mean(np.abs(H) ** 2, axis=0)), 9, axis=-1)
+
+
+def direct_hrir(az, el, hrtf="sphere", n=HRIR_LEN):
+    """방향 (az, el 라디안)의 HRIR (2, n). SOFA는 측정 격자에서 가장 가까운 방향. 디코더와 같은 등화·지연."""
+    if hrtf in (None, "sphere"):
+        return _window(np.fft.irfft(sphere_hrir(az, el, n) / _sphere_dfe(n), n, axis=-1), n)
+    h, A, E = _hrir_set(n, str(hrtf))
+    u = np.array([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)])
+    U = np.c_[np.cos(E) * np.cos(A), np.cos(E) * np.sin(A), np.sin(E)]
+    return h[int(np.argmax(U @ u))]
+
+
+def render_direct(p, az, el, hrtf="sphere", n=HRIR_LEN):
+    """무지향 압력 IR p (T,)를 방향 (az, el)의 HRIR로 바이노럴화 → (2, T + n - 1). decode()와 길이가 같다."""
+    return signal.oaconvolve(np.asarray(p, float)[None, :], direct_hrir(az, el, hrtf, n), axes=1)
 
 
 def decoder(order=ORDER, n=HRIR_LEN, hrtf="sphere"):

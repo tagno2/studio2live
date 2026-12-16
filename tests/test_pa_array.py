@@ -59,3 +59,30 @@ def test_ground_sub_arc_delay(system):
     _, groups = system
     gs = groups[-1]
     assert gs.delays[0] > 0 and gs.delays[len(gs.delays) // 2] < gs.delays[0]
+
+
+def test_seat_tuning_limits_and_flattens():
+    from arena360.dsp import FS
+    T = FS
+    rng = np.random.default_rng(0)
+    # 고역이 깎인 가짜 IR: 직접음 + 저역 통과 → EQ는 고역을 최대 +3 dB까지만 올린다
+    ir = np.zeros((16, T))
+    ir[0, 1000] = 1.0
+    from scipy import signal
+    ir[0] = signal.lfilter(*signal.butter(1, 3000, fs=FS), ir[0])
+    out, eq, d = pa.seat_tuning([ir, ir], 1000, T, [])
+    vals = np.array(list(eq.values()))
+    assert vals.max() <= 3.0 + 1e-9 and vals.min() >= -6.0 - 1e-9
+    assert eq[max(eq)] > 2.0                                  # 16 kHz 쪽은 부스트
+    assert d == []
+
+
+def test_air_compensation_restores_high_band():
+    from arena360.dsp import FS
+    T = 8192
+    x = np.zeros((1, T)); x[0, 100] = 1.0
+    y = pa.air_compensate(x, 32.0, T)
+    Y = np.abs(np.fft.rfft(y[0])); f = np.fft.rfftfreq(T, 1 / FS)
+    g16 = 20 * np.log10(Y[np.argmin(np.abs(f - 16000))])
+    assert abs(g16 - 0.30 * 32) < 0.5                         # 16 kHz 공기 흡수 0.30 dB/m × 32 m
+    assert abs(20 * np.log10(Y[np.argmin(np.abs(f - 500))])) < 0.2

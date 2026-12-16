@@ -77,10 +77,19 @@ def test_arena_irs_shape_symmetry_and_decay(pa_model):
     assert delays[0] == delays[1]
     e = [np.sum(ir[0] ** 2) for ir in irs]
     assert abs(e[0] - e[1]) / e[0] < 0.15                 # 좌우 대칭
-    # 직접음이 제자리에 있다
-    assert abs(int(np.argmax(np.abs(irs[0][0]))) - delays[0]) <= 2
-    # 왼쪽 PA → 앰비소닉 Y(ACN 1) 채널 직접음이 + (왼쪽)
-    assert irs[0][1][delays[0]] > 0 > irs[1][1][delays[1]]
+    if pa_model == "array":
+        # 메인 직접음은 앰비소닉에서 빠져 report["direct"]에 (압력 IR, 방위, 고각)으로 온다
+        d = rep["direct"]
+        assert len(d) == 2 and d[0][0].shape == (3 * FS,)
+        assert abs(int(np.argmax(np.abs(d[0][0]))) - delays[0]) <= 2
+        assert d[0][1] > 0 > d[1][1] and d[0][2] > 0           # 왼쪽 PA = 방위 +, 위쪽
+        # 앰비소닉에 남은 직접음 자리 값은 직접음 크기보다 훨씬 작다 (빠졌는지)
+        assert abs(irs[0][0][delays[0]]) < 0.3 * np.abs(d[0][0]).max()
+    else:
+        # 직접음이 제자리에 있다
+        assert abs(int(np.argmax(np.abs(irs[0][0]))) - delays[0]) <= 2
+        # 왼쪽 PA → 앰비소닉 Y(ACN 1) 채널 직접음이 + (왼쪽)
+        assert irs[0][1][delays[0]] > 0 > irs[1][1][delays[1]]
     assert rep["reached"]
 
 

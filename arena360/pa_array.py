@@ -21,6 +21,7 @@ import numpy as np
 
 from . import geometry as geo
 from .dsp import C_SOUND
+from .dsp import FS as FS_
 
 BANDS = geo.BANDS
 N_AZ, N_EL = 180, 91            # 지향 격자: 방위 2°, 고각 2°
@@ -197,6 +198,61 @@ def crossover(f, kind, fc=CROSSOVER_HZ):
     """영위상 진폭 상보 크로스오버 (메인 + 서브 = 1). kind "main" = 고역, "sub" = 저역."""
     lp = 1.0 / (1.0 + (np.asarray(f, float) / fc) ** 4)
     return lp if kind == "sub" else 1.0 - lp
+
+
+def _band_curve(f, centers, gains_db):
+    """대역 중심 이득(dB)을 log 주파수로 보간한 영위상 크기 곡선 (선형)."""
+    lf = np.log2(np.maximum(f, 1.0))
+    return 10 ** (np.interp(lf, np.log2(centers), gains_db) / 20)
+
+
+def air_compensate(ir, dist, T, air_db_per_m=geo.AIR_DB_PER_M):
+    """좌석까지 dist m의 공기 흡수를 되돌리는 EQ를 IR (C, T)에 적용 (시스템 프로세서의 공기 손실 보정 가정).
+
+    반사·잔향에도 같이 걸린다 (음원 쪽 EQ이므로). 16 kHz에서 32 m면 약 +9.7 dB.
+    """
+    f = np.fft.rfftfreq(T, 1 / FS_)
+    g = _band_curve(f, BANDS, np.asarray(air_db_per_m, float) * dist)
+    return np.fft.irfft(np.fft.rfft(ir, axis=-1) * g[None, :], T, axis=-1)
+
+
+SEAT_EQ_RANGE = (100.0, 16000.0)   # 보정하는 대역 (Hz). 아래는 서브·방 모드 영역이라 건드리지 않는다
+SEAT_EQ_CUT_DB = 6.0              # 최대 감쇠
+SEAT_EQ_BOOST_DB = 3.0            # 최대 부스트. 간섭으로 생긴 골은 부스트해도 안 메워지므로 작게 (현장 관례)
+SEAT_EQ_WINDOW_S = 0.05
+
+
+def seat_tuning(irs, direct, T, directs=()):
+    """좌석 측정 기반 시스템 EQ. irs: [L 입력 IR, R 입력 IR] (C, T) 앰비소닉, direct: 직접음 표본 위치.
+    directs: 앰비소닉에서 따로 뺀 직접음 [(압력 IR (T,), 방위, 고각), ...]. 측정(W)에 더하고 같은 EQ를 건다.
+
+    측정: 가운데 음원(L = R)의 W 채널(무지향 마이크)을 직접음 2 ms 전 ~ 50 ms 뒤로 잘라 1/3옥타브 세기.
+    500 Hz~4 kHz 평균을 기준으로 평탄하게 맞추는 이득, 감쇠 최대 6 dB·부스트 최대 3 dB. 반환 (EQ 적용한 irs, {중심 주파수: dB}, EQ 적용한 directs).
+    """
+    w = irs[0][0] + irs[1][0]
+    for p, _, _ in directs:
+        w = w + p                                  # SN3D W = 평면파 압력
+    a = max(0, direct - int(0.002 * FS_))
+    b = min(T, direct + int(SEAT_EQ_WINDOW_S * FS_))
+    x = np.zeros(T)
+    x[a:b] = w[a:b]
+    taper = int(0.01 * FS_)
+    x[b - taper:b] *= np.hanning(2 * taper)[taper:]
+    X = np.abs(np.fft.rfft(x)) ** 2
+    f = np.fft.rfftfreq(T, 1 / FS_)
+    fc = 1000 * 2 ** (np.arange(-10, 14) / 3)                      # 100 Hz ~ 20 kHz
+    lv = np.array([10 * np.log10(X[(f >= c / 2 ** (1 / 6)) & (f < c * 2 ** (1 / 6))].mean() + 1e-30) for c in fc])
+    ref = lv[(fc >= 500) & (fc <= 4000)].mean()
+    eq = np.clip(ref - lv, -SEAT_EQ_CUT_DB, SEAT_EQ_BOOST_DB)
+    eq[(fc < SEAT_EQ_RANGE[0]) | (fc > SEAT_EQ_RANGE[1])] = 0.0
+    # 100 Hz 아래는 0 dB로 이어지게 (80 Hz에서 0)
+    centers = np.r_[80.0, fc]
+    gains = np.r_[0.0, eq]
+    g = _band_curve(f, centers, gains)
+    out = [np.fft.irfft(np.fft.rfft(ir, axis=-1) * g[None, :], T, axis=-1) for ir in irs]
+    dout = [[np.fft.irfft(np.fft.rfft(p) * g, T), az, el] for p, az, el in directs]
+    keep = (fc >= SEAT_EQ_RANGE[0]) & (fc <= SEAT_EQ_RANGE[1])
+    return out, dict(zip(fc[keep], eq[keep])), dout
 
 
 def summary(cfg=None):
