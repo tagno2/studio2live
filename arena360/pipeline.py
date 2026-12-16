@@ -36,6 +36,7 @@ class Options:
     pa_model: str = "array"     # arena 전용: "array" = 라인어레이+서브, "point" = 점음원 + 1/Q 근사
     rays: int = 100_000         # arena 레이트레이싱 광선 수 (음원 묶음당)
     arena_overrides: dict = field(default_factory=dict)   # geometry.DEFAULT_ARENA 덮어쓰기
+    seat_eq: bool = True        # arena+array: 공기 흡수 보정 + 좌석 측정 시스템 EQ (2026-12-16)
     hrtf: str = "ku100"         # "ku100" (기본, 못 구하면 sphere), "sphere", 또는 SOFA 파일 경로
     venue_overrides: dict = field(default_factory=dict)
     seed: int = 7
@@ -77,7 +78,8 @@ def render(mix, opt: Options, log=print):
         from .raytrace import arena_irs
         acfg = geo.load_arena(opt.arena_overrides)
         irs, delays, arena_rep = arena_irs(acfg, opt.rt60, rng, n_rays=opt.rays, log=log,
-                                           pa_model=opt.pa_model, wet=opt.wet)
+                                           pa_model=opt.pa_model, wet=opt.wet,
+                                           seat_eq=opt.seat_eq)
         seat = np.asarray(acfg["seat"], float)
         for name, key in (("PA L", "pa_left"), ("PA R", "pa_right")):
             d = np.asarray(acfg[key], float) - seat
@@ -90,11 +92,16 @@ def render(mix, opt: Options, log=print):
             log(f"[음원] {name}: 방위 {np.rad2deg(az):+.0f}°, 고각 {np.rad2deg(el):+.0f}°, 거리 {r:.1f} m")
     d0 = max(0, min(delays) - int(0.005 * FS))       # 공통 선행 무음 제거 (5 ms 남김)
     irs = [ir[:, d0:] for ir in irs]
+    # arena+array: 메인 직접음은 앰비소닉에서 빠져 있다 → 원래 HRTF로 따로 렌더링해 더한다
+    directs = arena_rep.pop("direct", None) if arena_rep else None
     direct = min(delays) - d0
 
     # 4) 바이노럴: IR을 먼저 디코딩 (위 메모 참고)
     hrtf = binaural.resolve(opt.hrtf, log=log)
     brirs = [binaural.decode(ir, venue.order, hrtf=hrtf) for ir in irs]
+    if directs:
+        for i, (p, az, el) in enumerate(directs):
+            brirs[i] = brirs[i] + binaural.render_direct(p[d0:], az, el, hrtf)
 
     pre, post = int(opt.pre * FS), int(opt.post * FS)
     total = pre + N + post

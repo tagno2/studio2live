@@ -414,7 +414,7 @@ def calibration_trace(tracer, cfg, seat, seed, n_seeds=3):
 
 
 def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=None, ir_seconds=None,
-              log=None, pa_model="array", wet=1.0, calib_seeds=3):
+              log=None, pa_model="array", wet=1.0, calib_seeds=3, seat_eq=True, direct_hrtf=True):
     """PA → 청취 위치 3차 앰비소닉 IR 두 개(왼쪽·오른쪽 채널 입력용) = 이미지 소스 + 레이트레이싱.
 
     pa_model:
@@ -426,6 +426,13 @@ def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=Non
     레이트레이싱 500 Hz T30이 rt60_500이 되도록 정한다. 방의 성질이라 PA 지향과 무관하다. 닿지 못하면
     가장 가까운 끝값을 쓰고 report["reached"] = False로 알린다. 난수는 rng 하나에서만 뽑는다.
     wet: 반사·잔향 진폭 배율 (직접음은 그대로).
+    seat_eq: "array"일 때 시스템 튜닝 가정을 더한다 (2026-12-16, 보컬이 먹먹하다는 피드백):
+        (1) 묶음별로 좌석까지의 공기 흡수를 되돌리는 EQ, (2) 좌석 무지향(W) 응답 0~50 ms를 1/3옥타브로 재서
+        평탄하게 맞추는 EQ (감쇠 최대 6 dB, 부스트 최대 3 dB). 실제 시스템 엔지니어가 FOH에서 측정 마이크로 하는 튜닝에 해당한다.
+    direct_hrtf: "array"일 때 메인 직접음을 앰비소닉에서 빼서 report["direct"]로 돌려준다
+        ([채널별 (압력 IR (T,), 방위, 고각 라디안)]). 파이프라인이 원래 HRTF로 바로 렌더링한다.
+        3차 앰비소닉으로는 좌우 PA 두 직접음의 귀 간섭(가운데 상의 콤 필터)이 2 kHz 위에서 틀어져
+        1~3 kHz가 꺼지기 때문이다 (2026-12-16 보컬 먹먹함 분석).
     calib_seeds: 보정용 무지향 추적을 다른 시드로 몇 번 돌려 전역 감쇠를 평균할지 (2026-12-15 사용자 결정 3).
         드물게 오래 사는 광선 때문에 한 번만 돌리면 500 Hz T30이 ±5% 흔들린다.
     반환 (irs, delays[샘플], report).
@@ -461,11 +468,25 @@ def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=Non
     ism = ImageSourceModel(mesh, liner=liner)
 
     parts = []
+    directs = {}
     for (name, c, grp, dg), det in zip(srcs, dets):
-        early, _ = ism.early_ir(c, seat, T, q=q, amp=None if grp is None else grp.amp, wet=wet)
+        split = grp is not None and grp.kind == "main" and direct_hrtf
+        res = ism.early_ir(c, seat, T, q=q, amp=None if grp is None else grp.amp, wet=wet, split_direct=split)
+        early, arr = res[0], res[1]
         tail = det.tail_ir(liner, rng, T, q=q, wet=wet)
         d0 = int(np.linalg.norm(c - seat) / C_SOUND * FS)
-        parts.append((grp, early + tail, d0))
+        ir = early + tail
+        p_dir = res[2] if split else None
+        if grp is not None and seat_eq:
+            from . import pa_array
+            ir = pa_array.air_compensate(ir, np.linalg.norm(c - seat), T)
+            if p_dir is not None:
+                p_dir = pa_array.air_compensate(p_dir[None, :], np.linalg.norm(c - seat), T)[0]
+        if p_dir is not None:
+            from .ism import to_listener_angles
+            az, el = to_listener_angles(np.asarray(c, float) - seat)
+            directs[grp.name] = [p_dir, float(np.deg2rad(az)), float(np.deg2rad(el))]
+        parts.append((grp, ir, d0))
 
     if pa_model == "point":
         irs = [p[1] for p in parts]
@@ -490,15 +511,24 @@ def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=Non
             sub += x / len(subs)
         sub = np.fft.irfft(np.fft.rfft(sub, axis=-1) * lp[None, :], T, axis=-1)
         irs = []
+        direct_list = []
         for grp, ir, d0 in mains:                   # 순서: main_L, main_R
             m = np.fft.irfft(np.fft.rfft(ir, axis=-1) * hp[None, :], T, axis=-1)
             irs.append(m + 0.5 * sub)
+            if grp.name in directs:
+                p, az, el = directs[grp.name]
+                direct_list.append([np.fft.irfft(np.fft.rfft(p) * hp, T), az, el])
         delays = [p[2] for p in mains]
         groups = {p[0].name: {"center": [round(float(x), 2) for x in p[0].center],
                               "seat_delay_ms": round(p[2] / FS * 1000, 1)} for p in parts}
+        if seat_eq:
+            irs, eq_db, direct_list = pa_array.seat_tuning(irs, delays[0], T, direct_list)
+            groups["seat_eq_db"] = {f"{c:.0f}": round(float(v), 1) for c, v in eq_db.items()}
     report = {"roof_liner_fraction": float(liner), "reached": bool(ok), "pa_model": pa_model,
               "calib_seeds": int(calib_seeds),
               "rt60_raytrace": [float(x) for x in rt], "groups": groups}
+    if pa_model == "array" and direct_hrtf:
+        report["direct"] = direct_list
     if log:
         log(f"[공연장] 3D 아레나 ({'라인어레이+서브' if pa_model == 'array' else '점음원'} PA) | "
             f"지붕 라이너 {liner:.2f} | 레이트레이싱 RT60 500Hz {rt[geo.I500]:.2f}s"

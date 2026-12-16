@@ -41,6 +41,7 @@ python -m arena360 input.wav output.wav
 | `--ir` | | 외부 AmbiX 공연장 IR (시뮬레이션 대신) |
 | `--arena` | | 3D 형상 설정 JSON (`arena360/geometry.py`의 `DEFAULT_ARENA` 키 덮어쓰기) |
 | `--venue` | | 슈박스 공연장 설정 JSON (`arena360/venue.py`의 `DEFAULT_VENUE` 키 덮어쓰기) |
+| `--no-seat-eq` | | arena+array의 시스템 튜닝(공기 흡수 보정 + 좌석 측정 EQ) 끄기, 비교용 |
 | `--hrtf` | ku100 | `ku100` = Neumann KU100 더미헤드 실측 HRTF + MagLS(처음 실행 때 약 3.4 MB 내려받음), `sphere` = 구형 머리 모델, 또는 SOFA 파일 경로 |
 | `--seed` | 7 | 같은 시드면 같은 결과 |
 

@@ -219,10 +219,13 @@ class ImageSourceModel:
             g = np.where(arr["order"][:, None] == 0, g, g / np.sqrt(q)[None, :])
         return g
 
-    def early_ir(self, src, listener, T, q=None, max_order=2, order=ORDER, amp=None, wet=1.0):
+    def early_ir(self, src, listener, T, q=None, max_order=2, order=ORDER, amp=None, wet=1.0,
+                 split_direct=False):
         """초기 반사 앰비소닉 IR (C, T). venue.py와 같은 대역 분할로 대역별 진폭을 입힌다.
 
         wet: 반사음 진폭 배율 (직접음은 그대로).
+        split_direct: True면 직접음을 앰비소닉에서 빼고 무지향 압력 IR (T,)로 따로 돌려준다
+            → 반환 (ir, arr, p_direct). 직접음을 고해상도 HRTF로 바로 렌더링하려고 쓴다.
         """
         from .venue import band_weights
         arr = self.arrivals(src, listener, max_order)
@@ -236,13 +239,23 @@ class ImageSourceModel:
         keep = delay < T
         W = band_weights(np.fft.rfftfreq(T, 1 / FS))
         C = n_channels(order)
+        dmask = arr["order"] == 0
+        amb = keep & ~dmask if split_direct else keep
         spec = np.zeros((C, T // 2 + 1), complex)
+        pspec = np.zeros(T // 2 + 1, complex)
         for b in range(W.shape[0]):
             x = np.zeros((C, T))
             for c in range(C):
-                np.add.at(x[c], delay[keep], g[keep, b] * Y[keep, c])
+                np.add.at(x[c], delay[amb], g[amb, b] * Y[amb, c])
             spec += np.fft.rfft(x, axis=-1) * W[b][None, :]
-        return np.fft.irfft(spec, T, axis=-1), arr
+            if split_direct:
+                p = np.zeros(T)
+                np.add.at(p, delay[keep & dmask], g[keep & dmask, b])
+                pspec += np.fft.rfft(p) * W[b]
+        ir = np.fft.irfft(spec, T, axis=-1)
+        if split_direct:
+            return ir, arr, np.fft.irfft(pspec, T)
+        return ir, arr
 
 
 def to_listener_angles(dvec):
