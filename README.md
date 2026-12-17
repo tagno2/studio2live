@@ -106,6 +106,36 @@ python -m arena360.pa_array      # 묶음별 위치, 좌석 기준 지향 계수
 라이선스는 zenodo 페이지에 CC BY 3.0, 파일 메타데이터에 CC BY-SA 3.0으로 적혀 있습니다. 이 HRTF로 만든
 음원을 배포할 때는 위 출처를 함께 적고, HRTF 파일이나 거기서 만든 필터를 배포할 때는 같은 라이선스로 공개하세요.
 
+## 파일 구조
+
+```
+studio2live/
+├─ arena360/                 변환 패키지 (처리 순서대로)
+│  ├─ __main__.py            CLI: python -m arena360 in.wav out.wav
+│  ├─ pipeline.py            전체 순서를 묶음: PA → 공연장 → 관객 → 바이노럴 → 마스터
+│  ├─ pa.py                  1단계 PA 처리: 곡별 보이싱(보컬 연동), 스테레오 폭, EQ, 컴프레서
+│  ├─ geometry.py            2단계 공연장 형상: 파라메트릭 3D 원형 볼 메시, 면별 재질, 지붕 흡음 보정
+│  ├─ ism.py                 2단계 초기 반사: 이미지 소스법 2차
+│  ├─ raytrace.py            2단계 잔향: 방향성 레이트레이싱(numba)
+│  ├─ pa_array.py            2단계 스피커: 라인어레이·서브 배치와 지향 패턴, 공기 흡수·귀 기준 좌석 EQ
+│  ├─ venue.py               2단계 비교용 슈박스 모델 (--venue-model shoebox)
+│  ├─ crowd.py               3단계 관객 환호·박수 (기본 꺼짐)
+│  ├─ ambisonics.py          3차 앰비소닉 인코딩 공통 함수
+│  ├─ hrtf.py                SOFA HRTF 읽기, KU100 내려받기
+│  ├─ binaural.py            4단계 바이노럴: MagLS 디코딩, 메인 직접음 HRTF 렌더링
+│  ├─ master.py              5단계 마스터링: -14 LUFS, -1 dBTP
+│  ├─ dsp.py                 공통 DSP: 필터, wav 입출력
+│  ├─ analysis.py            검증 지표: RT60, C80, IACC
+│  └─ testsignal.py          저작권 없는 합성 테스트 음원
+├─ tests/                    pytest (모듈별 test_*.py)
+├─ docs/                     계획 문서(plan.md), 아레나 평면·단면 그림(svg)
+├─ CLAUDE.md                 확정 결정과 작업 규칙
+├─ pyproject.toml            패키지 정의 (pip install -e .[dev])
+└─ requirements.txt          Colab용 의존성 목록
+```
+
+HRTF 파일(~/.cache/arena360)과 wav 음원은 저장소에 넣지 않습니다.
+
 ## 테스트
 
 ```bash
