@@ -28,9 +28,8 @@ python -m arena360 input.wav output.wav
 | 옵션 | 기본 | 설명 |
 |---|---|---|
 | `--rt60` | 2.0 | 500 Hz 만석 잔향 시간(초, 무대 위 무지향 음원 기준). 3D 아레나 모델이 낼 수 있는 최대는 약 2.0~2.2 s |
-| `--venue-model` | arena | `arena` = 3D 원형 볼 + 이미지 소스 + 레이트레이싱, `shoebox` = 이전 직육면체 근사(비교용) |
-| `--pa-model` | array | arena 전용. `array` = 라인어레이·서브 지향 패턴, `point` = 점음원 + 평균 지향 계수 1/Q |
-| `--rays` | 100000 | arena 레이트레이싱 광선 수(음원 묶음당). 기본값으로 4코어에서 약 1분 반 |
+| `--pa-model` | array | `array` = 라인어레이·서브 지향 패턴, `point` = 점음원 + 평균 지향 계수 1/Q |
+| `--rays` | 100000 | 레이트레이싱 광선 수(음원 묶음당). 기본값으로 4코어에서 약 1분 반 |
 | `--wet` | 1.0 | 반사·잔향 양. 보컬이 묻히면 낮춘다 |
 | `--width` | 1.0 | PA 스테레오 폭: 좌우 차이 성분 배율 (1 = 원본, 0 = 모노) |
 | `--voicing` | auto | 곡별 라이브 보이싱. 입력을 분석해 보컬 존재감·저중역·좌우 기타 비켜 주기를 자동으로 정함. `auto`는 보컬이 나오는 구간에만 보컬 3 kHz를 올리고 좌우 기타 3 kHz를 비켜 줌(간주·솔로에선 기타 그대로), `static`은 곡 내내 고정, `off`로 끔 |
@@ -41,8 +40,7 @@ python -m arena360 input.wav output.wav
 | `--lufs` / `--true-peak` | -14 / -1 | 마스터 기준 |
 | `--ir` | | 외부 AmbiX 공연장 IR (시뮬레이션 대신) |
 | `--arena` | | 3D 형상 설정 JSON (`arena360/geometry.py`의 `DEFAULT_ARENA` 키 덮어쓰기) |
-| `--venue` | | 슈박스 공연장 설정 JSON (`arena360/venue.py`의 `DEFAULT_VENUE` 키 덮어쓰기) |
-| `--no-seat-eq` | | arena+array의 시스템 튜닝(공기 흡수 보정 + 귀 기준 좌석 EQ) 끄기, 비교용 |
+| `--no-seat-eq` | | 시스템 튜닝(공기 흡수 보정 + 귀 기준 좌석 EQ) 끄기, 비교용 |
 | `--hrtf` | ku100 | `ku100` = Neumann KU100 더미헤드 실측 HRTF + MagLS(처음 실행 때 약 3.4 MB 내려받음), `sphere` = 구형 머리 모델, 또는 SOFA 파일 경로 |
 | `--seed` | 7 | 같은 시드면 같은 결과 |
 
@@ -53,13 +51,13 @@ python -m arena360.testsignal mix.wav --seconds 12
 python -m arena360 mix.wav out.wav
 ```
 
-## 3D 아레나 모델 (기본 렌더링 경로)
+## 3D 아레나 모델
 
 `arena360/geometry.py`는 KSPO돔 공개 치수(지붕 경간 120 m, 정점 29.4 m)로 원형 볼 메시를 만들고
 재질별 면적과 Eyring 잔향을 계산합니다. 객석 단면·플로어 크기는 가정값이라 `--arena` JSON으로 바꿀 수 있습니다.
 
 ```bash
-python -m arena360.geometry --rt60 1.8 --stl arena.stl --svg section.svg --plan plan.svg
+python -m arena360.geometry --rt60 2.0 --stl arena.stl --svg section.svg --plan plan.svg
 ```
 
 ![단면](docs/arena_section.svg)
@@ -118,8 +116,7 @@ studio2live/
 │  ├─ ism.py                 2단계 초기 반사: 이미지 소스법 2차
 │  ├─ raytrace.py            2단계 잔향: 방향성 레이트레이싱(numba)
 │  ├─ pa_array.py            2단계 스피커: 라인어레이·서브 배치와 지향 패턴, 공기 흡수·귀 기준 좌석 EQ
-│  ├─ venue.py               2단계 비교용 슈박스 모델 (--venue-model shoebox)
-│  ├─ crowd.py               3단계 관객 환호·박수 (기본 꺼짐)
+│  ├─ crowd.py               3단계 관객 환호·박수 (기본 꺼짐), 아레나 RT60으로 확산 잔향
 │  ├─ ambisonics.py          3차 앰비소닉 인코딩 공통 함수
 │  ├─ hrtf.py                SOFA HRTF 읽기, KU100 내려받기
 │  ├─ binaural.py            4단계 바이노럴: MagLS 디코딩, 메인 직접음 HRTF 렌더링
@@ -127,7 +124,7 @@ studio2live/
 │  ├─ dsp.py                 공통 DSP: 필터, wav 입출력
 │  ├─ analysis.py            검증 지표: RT60, C80, IACC
 │  └─ testsignal.py          저작권 없는 합성 테스트 음원
-├─ tests/                    pytest (모듈별 test_*.py)
+├─ tests/                    pytest (모듈별 test_*.py, boxroom.py = 직육면체 해석해 기준값)
 ├─ docs/                     계획 문서(plan.md), 아레나 평면·단면 그림(svg)
 ├─ CLAUDE.md                 확정 결정과 작업 규칙
 ├─ pyproject.toml            패키지 정의 (pip install -e .[dev])

@@ -3,6 +3,7 @@ import pytest
 
 from arena360 import geometry as g
 from arena360.dsp import C_SOUND, FS
+from arena360.analysis import decay_time
 from arena360.raytrace import RayTracer, arena_irs
 
 BOX = (30.0, 20.0, 10.0)
@@ -37,12 +38,11 @@ def test_diffuse_box_matches_eyring():
 
 def test_low_order_specular_paths_left_to_ism():
     # 정반사만 하는 상자에서는 3차 이상 경로만 기록된다 (0~2차는 ism.py 몫)
-    from arena360.venue import Venue, load_venue
     rt = RayTracer(g.box_mesh(*BOX), box_materials(0.1, 0.0), n_rays=50_000, r_rec=1.0, tmax=0.5,
                    air_db_per_m=NO_AIR)
     det = rt.run(SRC, LIS, seed=2)
-    v = Venue(load_venue({"room": list(BOX), "pa_left": SRC, "seat": LIS}))
-    pos, k = v.image_sources(np.array(SRC), 3)
+    from boxroom import image_sources
+    pos, k = image_sources(BOX, SRC, 3)
     d3 = np.linalg.norm(pos[k == 3] - np.array(LIS), axis=1).min()
     assert det.dist.min() > d3 - 2.0                     # 수신 구 반경만큼 여유
 
@@ -90,6 +90,10 @@ def test_arena_irs_shape_symmetry_and_decay(pa_model):
         # 왼쪽 PA → 앰비소닉 Y(ACN 1) 채널 직접음이 + (왼쪽)
         assert irs[0][1][delays[0]] > 0 > irs[1][1][delays[1]]
     assert rep["reached"]
+    # 계획 문서 검증 기준 (500 Hz RT60 목표 ±10%): 무대 위 무지향 음원 보정값, 그리고 중앙 좌석 PA IR의 T30
+    assert abs(rep["rt60_raytrace"][3] - 1.6) / 1.6 < 0.10
+    if pa_model == "array":
+        assert abs(decay_time(irs[0][0], 500) - 1.6) / 1.6 < 0.10
 
 
 def test_rays_entering_from_behind_are_dropped():

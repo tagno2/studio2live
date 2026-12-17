@@ -4,22 +4,26 @@ import pytest
 from arena360 import geometry as g
 from arena360.dsp import C_SOUND, FS
 from arena360.ism import ImageSourceModel, to_listener_angles
-from arena360.venue import Venue, load_venue
+from boxroom import image_sources
+
+
+DIM = np.array([110.0, 90.0, 28.0])
+SRC, LIS = np.array([12.0, 31.0, 16.0]), np.array([48.0, 45.0, 1.2])
+BETA = np.linspace(0.95, 0.7, len(g.BANDS))             # 대역별 반사 계수 (임의)
+AIR = np.asarray(g.AIR_DB_PER_M)
 
 
 @pytest.fixture(scope="module")
-def shoebox():
-    v = Venue(load_venue(), rt60_500=2.3)
-    mesh = g.box_mesh(*v.dim)
-    mats = {"wall": {"alpha": list(1 - v.beta ** 2), "scatter": [0.0] * len(g.BANDS)}}
-    return v, ImageSourceModel(mesh, materials=mats, scatter=False, air_db_per_m=v.air)
+def box():
+    mats = {"wall": {"alpha": list(1 - BETA ** 2), "scatter": [0.0] * len(g.BANDS)}}
+    return ImageSourceModel(g.box_mesh(*DIM), materials=mats, scatter=False, air_db_per_m=AIR)
 
 
-def test_shoebox_matches_venue_image_sources(shoebox):
-    # 슈박스에서는 다면체 이미지 소스가 venue.py의 해석적 이미지 소스와 같아야 한다 (2차까지 25개)
-    v, m = shoebox
-    src, lis = np.array(v.cfg["pa_left"]), v.listener
-    pos, k = v.image_sources(src, 2)
+def test_box_matches_analytic_image_sources(box):
+    # 직육면체에서는 다면체 이미지 소스가 해석적 이미지 소스와 같아야 한다 (2차까지 25개)
+    m = box
+    src, lis = SRC, LIS
+    pos, k = image_sources(DIM, src, 2)
     dist_ref = np.linalg.norm(pos - lis, axis=1)
     o = np.argsort(dist_ref)
     arr = m.arrivals(src, lis, 2)
@@ -27,16 +31,18 @@ def test_shoebox_matches_venue_image_sources(shoebox):
     assert np.allclose(arr["dist"], dist_ref[o], atol=1e-6)
     assert np.array_equal(np.sort(arr["order"]), np.sort(k))
     # 대역 진폭: 반사 계수^k / r × 공기 흡음
-    amp_ref = (v.beta[None, :] ** k[o][:, None]) / dist_ref[o][:, None] \
-        * 10 ** (-v.air[None, :] * dist_ref[o][:, None] / 20)
+    amp_ref = (BETA[None, :] ** k[o][:, None]) / dist_ref[o][:, None] \
+        * 10 ** (-AIR[None, :] * dist_ref[o][:, None] / 20)
     assert np.allclose(m.band_gains(arr), amp_ref, rtol=1e-9)
 
 
-def test_shoebox_direct_direction_and_delay(shoebox):
-    v, m = shoebox
-    src = np.array(v.cfg["pa_left"])
-    ir, arr = m.early_ir(src, v.listener, 8192, max_order=0)
-    az, el, r = v.to_listener(src)
+def test_box_direct_direction_and_delay(box):
+    m = box
+    ir, arr = m.early_ir(SRC, LIS, 8192, max_order=0)
+    d = SRC - LIS
+    r = np.linalg.norm(d)
+    # 무대(-x)를 보는 청취자 기준: 정면 = -x, 왼쪽(방위 +) = -y
+    az, el = np.arctan2(-d[1], -d[0]), np.arcsin(d[2] / r)
     a2, e2 = to_listener_angles(arr["first_dir"][0])
     assert np.isclose(np.radians(a2), az) and np.isclose(np.radians(e2), el)
     peak = int(np.argmax(np.abs(ir[0])))

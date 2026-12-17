@@ -26,7 +26,7 @@ from . import geometry as geo
 from .ambisonics import ORDER, fib_sphere, n_channels, sh
 from .dsp import C_SOUND, FS
 
-N_DIRS = 64          # 잔향 방향 칸 수 (venue.py 확산 잔향과 같은 피보나치 격자)
+N_DIRS = 64          # 잔향 방향 칸 수 (피보나치 격자)
 
 
 # -- numba 커널 -----------------------------------------------------------------
@@ -292,10 +292,9 @@ class Detections:
         세기: t_x까지는 수신 구 검출 히스토그램, 그 뒤는 전역 감쇠 곡선을 검출 세기에 맞춰 늘인 것
         (늦은 시간 검출은 표본이 적어 들쭉날쭉하므로). 방향: t_x까지는 dt_dir 칸별 64방향 비율,
         그 뒤는 t_x 이후 검출 전체의 평균 비율.
-        q를 주면 대역 에너지를 1/Q로 줄인다 (PA 지향성 평균, venue.py와 같은 근사). 광선을 지향 격자로
+        q를 주면 대역 에너지를 1/Q로 줄인다 (점음원 PA 지향성 평균 근사). 광선을 지향 격자로
         쏘았다면 q는 주지 않는다. wet: 진폭 배율.
         """
-        from .venue import band_weights
         dt = self.dt
         E = self.energy(liner)
         Gd = self.global_decay(liner)
@@ -315,7 +314,7 @@ class Detections:
         ncb = int(np.ceil(t_x / dt_dir)) + 1                    # 마지막 칸 = t_x 이후 평균
         cb = np.minimum((self.time / dt_dir).astype(int), ncb - 1)
         Y = sh(order, az, el)                                   # (방향, C)
-        W = band_weights(np.fft.rfftfreq(T, 1 / FS))
+        W = geo.band_weights(np.fft.rfftfreq(T, 1 / FS))
         noise = rng.standard_normal((N_DIRS, T))
         spb = dt * FS
         t_s = np.arange(T) / FS
@@ -437,7 +436,6 @@ def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=Non
     반환 (irs, delays[샘플], report).
     """
     from .ism import ImageSourceModel
-    from .venue import DEFAULT_VENUE
     cfg = cfg or geo.load_arena()
     rng = rng if rng is not None else np.random.default_rng(0)
     seed = int(rng.integers(2 ** 31)) if seed is None else seed
@@ -447,7 +445,8 @@ def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=Non
     T = int((ir_seconds or tracer.tmax) * FS)
 
     if pa_model == "point":
-        q = DEFAULT_VENUE["pa_q"] if q is None else q
+        from .pa_array import POINT_Q
+        q = POINT_Q if q is None else q
         srcs = [(k, np.asarray(cfg[k], float), None, None) for k in ("pa_left", "pa_right")]
     elif pa_model == "array":
         from . import pa_array
