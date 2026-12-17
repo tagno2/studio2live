@@ -17,9 +17,9 @@ def main(argv=None):
     ap.add_argument("--wet", type=float, default=1.0, help="반사·잔향 레벨 배율 (명료도 조절, 기본 1.0)")
     ap.add_argument("--width", type=float, default=1.0,
                     help="PA 스테레오 폭: 좌우 차이 성분(S) 배율 (1 = 원본, 기본. 0 = 모노)")
-    ap.add_argument("--voicing", choices=["auto", "off"], default="auto",
-                    help="곡별 라이브 보이싱: auto = 입력 믹스를 분석해 보컬 존재감·저중역·좌우 기타 비켜 주기를 "
-                         "자동으로 정함 (기본), off = 안 함")
+    ap.add_argument("--voicing", choices=["auto", "static", "off"], default="auto",
+                    help="곡별 라이브 보이싱: auto = 입력 믹스 분석 + 보컬이 나올 때만 보컬 3 kHz를 올리고 좌우 기타 "
+                         "3 kHz를 비켜 줌 (기본, 사이드체인 방식), static = 분석한 값을 곡 내내 고정, off = 안 함")
     ap.add_argument("--crowd", action="store_true",
                     help="관객 환호·박수 켜기 (기본 꺼짐: 2026-12-15 사용자 결정, 합성 환호가 기계음처럼 들림)")
     ap.add_argument("--no-crowd", action="store_true", help=argparse.SUPPRESS)   # 예전 옵션 호환 (기본이 꺼짐)

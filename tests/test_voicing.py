@@ -41,3 +41,43 @@ def test_voicing_off_and_deterministic():
     x = np.vstack([_noise(4), _noise(5)])
     assert np.array_equal(pa.pa_process(x, voicing="auto"), pa.pa_process(x, voicing="auto"))
     assert not np.allclose(pa.pa_process(x, voicing="auto"), pa.pa_process(x, voicing="off"))
+
+
+def _vocal_then_guitar(n=8 * FS):
+    """앞 절반: 가운데 배음 '보컬' + 좌우 무상관 '기타', 뒤 절반: 기타만."""
+    t = np.arange(n) / FS
+    f0 = 220 * (1 + 0.02 * np.sin(2 * np.pi * 5 * t))      # 비브라토
+    ph = 2 * np.pi * np.cumsum(f0) / FS
+    voc = sum(np.sin(h * ph) / h for h in range(1, 20)) * 0.15
+    voc[n // 2:] = 0.0
+    gl, gr = _noise(10, n), _noise(11, n)
+    return np.vstack([voc + gl, voc + gr]), voc
+
+
+def test_vocal_activity_follows_center_vocal():
+    x, _ = _vocal_then_guitar()
+    a = pa.vocal_activity(x)
+    n = x.shape[1]
+    first, second = a[FS: n // 2 - FS // 2], a[n // 2 + FS:]
+    assert np.mean(first > 0.5) > 0.9          # 보컬 구간은 켜지고
+    assert np.mean(second < 0.2) > 0.9         # 기타만 있는 구간은 꺼진다
+    assert np.all((a >= 0) & (a <= 1))
+
+
+def test_dynamic_voicing_carves_side_only_while_vocal():
+    x, _ = _vocal_then_guitar()
+    v = {"vocal_boost": 2.0, "lowmid_cut": 0.0, "guitar_carve": 2.0}
+    y = pa.apply_dynamic_voicing(x, v, pa.vocal_activity(x))
+    n = x.shape[1]
+    f = np.fft.rfftfreq(FS, 1 / FS)
+    band = (f > 2500) & (f < 3500)
+
+    def side_gain(seg):
+        s_in = (x[0, seg] - x[1, seg]) / 2
+        s_out = (y[0, seg] - y[1, seg]) / 2
+        return 10 * np.log10(np.sum(np.abs(np.fft.rfft(s_out)[band]) ** 2) / np.sum(np.abs(np.fft.rfft(s_in)[band]) ** 2))
+
+    during = side_gain(slice(2 * FS, 3 * FS))
+    after = side_gain(slice(n - 2 * FS, n - FS))
+    assert during < -1.5                       # 보컬 구간: 좌우 3 kHz 약 -2 dB
+    assert abs(after) < 0.4                    # 간주: 기타 그대로

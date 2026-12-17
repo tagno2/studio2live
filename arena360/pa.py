@@ -48,6 +48,72 @@ def apply_voicing(mix, v):
     return np.vstack([M + S, M - S])
 
 
+# -- 보컬 연동 다이내믹 보이싱 (2026-12-17, B안) -------------------------------------------
+# FOH 엔지니어의 페이더 타기·사이드체인처럼, 보컬이 나올 때만 보컬 대역(M 3 kHz)을 올리고 같은 대역의
+# 좌우 기타(S 3 kHz)를 비켜 준다. 간주·솔로에서는 기타가 그대로 살아난다. 저중역 감쇠는 보컬과 무관하므로 고정.
+# 보컬 감지: 스테레오 믹스에서 보컬은 가운데(L = R)에 있고 1~4 kHz에 에너지가 몰린다. STFT 칸마다 좌우가
+# 얼마나 같은지(가운데 정도)로 가중한 1~4 kHz 에너지가 그 대역 전체 에너지에서 차지하는 비율(가운데 비율)을 잰다.
+# 곡 안 백분위로 정규화하면 보컬이 없는 구간까지 절반은 켜지므로(MMW에서 92%) 절대 문턱을 쓴다.
+# MMW: 보컬 구간으로 보이는 곳 0.3~0.5, 기타가 좌우를 채우는 간주 0.16~0.21.
+# 가운데에 있는 다른 악기(스네어, 키보드, 모노 기타)도 일부 잡히는 규칙 기반 추정이다.
+VAD_BAND = (1000.0, 4000.0)
+VAD_FRAME = 2048             # 약 43 ms
+VAD_HOP = 512                # 약 11 ms
+VAD_AVG_S = 0.2              # 비율을 내기 전 에너지를 이 길이로 평균 (음절 사이 끊김 완화)
+VAD_FRAC_LO, VAD_FRAC_HI = 0.22, 0.38   # 가운데 비율을 이 사이에서 0 → 1로 잇는다
+VAD_SILENCE_DB = 45.0        # 최대보다 이만큼 작은 프레임은 0
+VAD_ATTACK_S, VAD_RELEASE_S = 0.05, 0.4   # 켜질 때 빠르게, 꺼질 때 천천히 (컴프레서처럼, 출렁임 방지)
+DYNAMIC_BOOST_SCALE = 1.25   # 보컬 구간에만 걸리므로 고정 보이싱보다 조금 더 (최대 VOICE_MAX_DB)
+
+
+def vocal_activity(mix):
+    """입력 믹스 (2, N) → 보컬 활동도 (N,) 0~1. 1~4 kHz 에너지 중 가운데 성분 비율로 정한다."""
+    L, R = mix[0], mix[1]
+    f, t, XL = signal.stft(L, FS, nperseg=VAD_FRAME, noverlap=VAD_FRAME - VAD_HOP, boundary=None, padded=True)
+    _, _, XR = signal.stft(R, FS, nperseg=VAD_FRAME, noverlap=VAD_FRAME - VAD_HOP, boundary=None, padded=True)
+    band = (f >= VAD_BAND[0]) & (f <= VAD_BAND[1])
+    XL, XR = XL[band], XR[band]
+    pm, ps = np.abs(0.5 * (XL + XR)) ** 2, np.abs(0.5 * (XL - XR)) ** 2
+    center = pm / (pm + ps + 1e-20)                       # 1 = 완전히 가운데, 0.5 = 무상관, 0 = 역상
+    w = np.clip(2.0 * center - 1.0, 0.0, 1.0) ** 2        # 무상관(좌우 기타) 칸은 0
+    k = max(1, int(round(VAD_AVG_S * FS / VAD_HOP)))
+    box = np.ones(k) / k
+    ec = np.convolve(np.sum(pm * w, axis=0), box, "same")
+    et = np.convolve(np.sum(pm + ps, axis=0), box, "same")
+    frac = ec / (et + 1e-20)
+    a = np.clip((frac - VAD_FRAC_LO) / (VAD_FRAC_HI - VAD_FRAC_LO), 0.0, 1.0)
+    lvl = 10 * np.log10(et + 1e-20)
+    a[lvl < lvl.max() - VAD_SILENCE_DB] = 0.0
+    # 어택·릴리스 평활
+    dt = VAD_HOP / FS
+    ka, kr = np.exp(-dt / VAD_ATTACK_S), np.exp(-dt / VAD_RELEASE_S)
+    y = np.zeros_like(a)
+    acc = 0.0
+    for i, v in enumerate(a):
+        kk = ka if v > acc else kr
+        acc = kk * acc + (1 - kk) * v
+        y[i] = acc
+    centers = (np.arange(len(y)) * VAD_HOP + VAD_FRAME / 2).astype(float)
+    return np.interp(np.arange(mix.shape[1]), centers, y)
+
+
+def _bell(x, f0, q):
+    """영위상 대역 통과 (중심 이득 1): 시간에 따라 변하는 벨 EQ용. y = x + (G(t) - 1)·bell(x)."""
+    sos = signal.butter(1, [f0 / 2 ** (0.5 / q), f0 * 2 ** (0.5 / q)], "bandpass", fs=FS, output="sos")
+    return signal.sosfiltfilt(sos, x)
+
+
+def apply_dynamic_voicing(mix, v, act):
+    """보컬 활동도 act (N,)에 따라 M 3 kHz 부스트·S 3 kHz 감쇠를 시간에 따라 건다. 저중역 감쇠는 고정."""
+    M, S = (mix[0] + mix[1]) / 2, (mix[0] - mix[1]) / 2
+    M = apply_sos([rbj("peak", 300, 1.0, -v["lowmid_cut"])], M[None, :])[0]
+    boost = min(VOICE_MAX_DB, v["vocal_boost"] * DYNAMIC_BOOST_SCALE)
+    M = M + (undb(boost * act) - 1.0) * _bell(M, 3000, 1.0)
+    if v["guitar_carve"] > 0:
+        S = S + (undb(-v["guitar_carve"] * act) - 1.0) * _bell(S, 3000, 1.2)
+    return np.vstack([M + S, M - S])
+
+
 def compressor(x, ratio=2.0, below_p90_db=6.0, tau_det=0.03, tau_gain=0.12):
     """스테레오 링크 RMS 버스 컴프레서. 임계값은 곡의 큰 구간(상위 10%) 기준으로 자동 설정."""
     p = one_pole(np.mean(x ** 2, axis=0), tau_det)
@@ -68,16 +134,24 @@ def narrow(x, width):
 def pa_process(mix, width=1.0, voicing="auto", log=None):
     """스테레오 믹스 (2, N) → PA L/R 메인 행으로 보낼 신호 (2, N).
 
-    voicing: "auto" = 곡 분석으로 라이브 보이싱 (기본), "off" = 안 함, dict = 값 직접 지정.
+    voicing: "auto" = 곡 분석 + 보컬 연동 다이내믹 보이싱 (기본, B안), "static" = 곡 분석으로 정한 값을
+        곡 내내 고정 (A안), "off" = 안 함, dict = 고정 값 직접 지정.
     """
     v = None
-    if voicing == "auto":
+    if voicing in ("auto", "static"):
         v = analyze_voicing(mix)
     elif isinstance(voicing, dict):
         v = voicing
     elif voicing not in ("off", None):
         raise ValueError(f"알 수 없는 voicing: {voicing}")
-    if v:
+    if v and voicing == "auto":
+        act = vocal_activity(mix)
+        mix = apply_dynamic_voicing(mix, v, act)
+        if log:
+            boost = min(VOICE_MAX_DB, v["vocal_boost"] * DYNAMIC_BOOST_SCALE)
+            log(f"[보이싱] 보컬 연동: 보컬 구간 {100 * np.mean(act > 0.5):.0f}% | 보컬 3 kHz 최대 {boost:+.1f} dB, "
+                f"좌우(기타) 3 kHz 최대 {-v['guitar_carve']:+.1f} dB, 저중역 300 Hz {-v['lowmid_cut']:+.1f} dB (고정)")
+    elif v:
         mix = apply_voicing(mix, v)
         if log:
             log(f"[보이싱] 보컬 3 kHz {v['vocal_boost']:+.1f} dB, 저중역 300 Hz {-v['lowmid_cut']:+.1f} dB, "
