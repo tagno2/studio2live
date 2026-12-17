@@ -5,7 +5,7 @@
 반사마다 정반사 에너지 비율 (1 - 흡음률)(1 - 산란 계수)를 곱한다. 산란된 에너지는
 레이트레이싱(raytrace.py)이 맡는다.
 
-좌표 관례는 venue.py와 같다: 무대(-x 쪽)를 보는 방향이 정면, 왼쪽(+y)이 방위 +.
+청취자 방향 관례: 무대(-x 쪽)를 보는 방향이 정면, 왼쪽이 방위 +.
 
 사용:
     python -m arena360.ism            # 기본 아레나, PA → 중앙 좌석 초기 반사 요약
@@ -52,7 +52,7 @@ class ImageSourceModel:
     """메시 하나에 대한 이미지 소스 계산기.
 
     materials, liner는 geometry.band_alpha와 같은 뜻. scatter=False면 산란 계수를 무시한다
-    (슈박스 비교 테스트용).
+    (해석해가 있는 상자 검증 테스트용).
     """
 
     def __init__(self, mesh, materials=geo.MATERIALS, liner=0.0, scatter=True,
@@ -208,7 +208,7 @@ class ImageSourceModel:
         """경로별 대역 진폭 (n, 대역): 반사 계수 × 1/r × 공기 흡음 × 지향 이득.
 
         지향 이득: amp(나가는 방향 (n, 3)) → (n, 대역) 진폭 함수를 주면 그것(pa_array.Group.amp),
-        아니면 q로 반사음만 1/sqrt(Q) (venue.py와 같은 평균 근사).
+        아니면 q로 반사음만 1/sqrt(Q) (점음원 PA의 평균 근사).
         """
         r = arr["dist"][:, None]
         g = arr["refl"] / r * undb(-self.air[None, :] * r)
@@ -221,13 +221,12 @@ class ImageSourceModel:
 
     def early_ir(self, src, listener, T, q=None, max_order=2, order=ORDER, amp=None, wet=1.0,
                  split_direct=False):
-        """초기 반사 앰비소닉 IR (C, T). venue.py와 같은 대역 분할로 대역별 진폭을 입힌다.
+        """초기 반사 앰비소닉 IR (C, T). geometry.band_weights 대역 분할로 대역별 진폭을 입힌다.
 
         wet: 반사음 진폭 배율 (직접음은 그대로).
         split_direct: True면 직접음을 앰비소닉에서 빼고 무지향 압력 IR (T,)로 따로 돌려준다
             → 반환 (ir, arr, p_direct). 직접음을 고해상도 HRTF로 바로 렌더링하려고 쓴다.
         """
-        from .venue import band_weights
         arr = self.arrivals(src, listener, max_order)
         g = self.band_gains(arr, q, amp)
         g = np.where(arr["order"][:, None] == 0, g, g * wet)
@@ -237,7 +236,7 @@ class ImageSourceModel:
         Y = sh(order, az, el)                                 # (n, C)
         delay = np.round(arr["dist"] / C_SOUND * FS).astype(int)
         keep = delay < T
-        W = band_weights(np.fft.rfftfreq(T, 1 / FS))
+        W = geo.band_weights(np.fft.rfftfreq(T, 1 / FS))
         C = n_channels(order)
         dmask = arr["order"] == 0
         amb = keep & ~dmask if split_direct else keep
@@ -268,10 +267,10 @@ def to_listener_angles(dvec):
 def summary(cfg=None, rt60_500=2.0, max_order=2, q=None):
     """PA 좌/우 → 중앙 좌석 초기 반사 요약: 경로 수, 직접음 대비 큰 반사 목록(500 Hz).
 
-    q: PA 대역별 지향 계수. 기본은 venue.DEFAULT_VENUE["pa_q"] (반사음을 1/sqrt(Q)로 줄인다).
+    q: PA 대역별 지향 계수. 기본은 pa_array.POINT_Q (반사음을 1/sqrt(Q)로 줄인다).
     """
-    from .venue import DEFAULT_VENUE
-    q = DEFAULT_VENUE["pa_q"] if q is None else q
+    from .pa_array import POINT_Q
+    q = POINT_Q if q is None else q
     cfg = cfg or geo.load_arena()
     mesh = geo.build_mesh(cfg)
     liner, _, _ = geo.calibrate_roof(mesh, rt60_500)

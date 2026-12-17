@@ -117,7 +117,7 @@ def test_roof_curvature_kept(cfg):
 def test_positions_inside_and_pa_left_is_left(cfg):
     for key in ("seat", "pa_left", "pa_right"):
         assert g.is_inside(cfg, cfg[key]), key
-    # 무대(-x)를 보는 청취자 기준 방위: 왼쪽이 + (venue.to_listener와 같은 계산)
+    # 무대(-x)를 보는 청취자 기준 방위: 왼쪽이 +
     def az(p):
         d = np.asarray(p) - np.asarray(cfg["seat"])
         return np.arctan2(-d[1], -d[0])

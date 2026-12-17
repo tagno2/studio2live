@@ -3,7 +3,7 @@
 몇 개의 치수(DEFAULT_ARENA)로 공연장 IR 계산(ism.py 이미지 소스·raytrace.py 레이트레이싱)이 쓸 삼각형 메시를 만든다.
 
 좌표(방 기준, m): 원점 = 플로어 중앙 바닥, x = 무대 반대쪽(무대는 -x 끝), z = 위.
-청취자가 무대(-x)를 바라보면 왼쪽이 -y다 (venue.py의 방 좌표와 같은 관례).
+청취자가 무대(-x)를 바라보면 왼쪽이 -y다.
 청취자(+x를 등지고 -x 무대를 보는 방향)는 원점 위 귀 높이에 있다.
 
 공개된 KSPO돔 값은 지붕 경간 120 m, 정점 높이 29.4 m뿐이다(Structurae).
@@ -18,11 +18,33 @@ import json
 
 import numpy as np
 
-# 9개 옥타브 대역 (63 Hz ~ 16 kHz). venue.py·pa_array.py도 이 값을 쓴다
+# 9개 옥타브 대역 (63 Hz ~ 16 kHz). ism·raytrace·pa_array도 이 값을 쓴다
 BANDS = np.array([63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], float)
 I500 = 3
 
-# 공기 흡음 (dB/m, 20°C / 50%RH 근사). venue.DEFAULT_VENUE도 이 값을 쓴다.
+
+def band_weights(f):
+    """로그 주파수 레이즈드 코사인 크로스오버. 모든 대역 합이 정확히 1."""
+    lf = np.log2(np.maximum(f, 1.0))
+    lc = np.log2(BANDS)
+    W = np.zeros((len(BANDS), f.size))
+    for b in range(len(BANDS)):
+        w = np.zeros_like(f)
+        if b == 0:
+            w[lf <= lc[0]] = 1
+        else:
+            m = (lf > lc[b - 1]) & (lf <= lc[b])
+            w[m] = 0.5 - 0.5 * np.cos(np.pi * (lf[m] - lc[b - 1]) / (lc[b] - lc[b - 1]))
+        if b == len(BANDS) - 1:
+            w[lf > lc[b]] = 1
+        else:
+            m = (lf > lc[b]) & (lf <= lc[b + 1])
+            w[m] = 0.5 + 0.5 * np.cos(np.pi * (lf[m] - lc[b]) / (lc[b + 1] - lc[b]))
+        W[b] = w
+    return W
+
+
+# 공기 흡음 (dB/m, 20°C / 50%RH 근사).
 AIR_DB_PER_M = [0.0001, 0.0004, 0.0011, 0.0019, 0.0037, 0.0097, 0.0328, 0.117, 0.30]
 
 # 재질: 대역별 흡음률(alpha)과 산란 계수(scatter). 일반적인 흡음률 표 수준의 근사값.
@@ -311,7 +333,7 @@ def in_polygon(plan, x, y):
 
 
 def box_mesh(L, W, H, material="wall"):
-    """[0, L]×[0, W]×[0, H] 직육면체 방 (법선 안쪽). venue.py 슈박스와 비교하는 테스트용."""
+    """[0, L]×[0, W]×[0, H] 직육면체 방 (법선 안쪽). 해석해가 있는 상자에서 ism·raytrace를 검증하는 테스트용."""
     bv, sf = _prism([[0, 0], [L, 0], [L, W], [0, W]], 0.0, H)
     return Mesh(bv, sf[:, ::-1], [material] * len(sf), [False] * len(sf))
 

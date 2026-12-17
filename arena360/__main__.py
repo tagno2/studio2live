@@ -30,17 +30,13 @@ def main(argv=None):
     ap.add_argument("--lufs", type=float, default=-14.0, help="목표 라우드니스 (기본 -14 LUFS)")
     ap.add_argument("--true-peak", type=float, default=-1.0, help="트루피크 상한 dBTP (기본 -1)")
     ap.add_argument("--ir", help="외부 AmbiX(ACN/SN3D) 공연장 IR wav. 지정 시 시뮬레이션 대신 사용")
-    ap.add_argument("--venue-model", choices=["arena", "shoebox"], default="arena",
-                    help="공연장 모델: arena = 3D 원형 볼 + 이미지 소스 + 레이트레이싱 (기본), "
-                         "shoebox = 이전 직육면체 근사 (비교용)")
     ap.add_argument("--pa-model", choices=["array", "point"], default="array",
-                    help="arena 전용 PA 모델: array = 라인어레이+서브 지향 패턴 (기본), point = 점음원 + 1/Q 근사")
+                    help="PA 모델: array = 라인어레이+서브 지향 패턴 (기본), point = 점음원 + 1/Q 근사")
     ap.add_argument("--rays", type=int, default=100_000,
-                    help="arena 레이트레이싱 광선 수, 음원 묶음당 (기본 100,000. 줄이면 빠르지만 잔향이 거칠다)")
+                    help="레이트레이싱 광선 수, 음원 묶음당 (기본 100,000. 줄이면 빠르지만 잔향이 거칠다)")
     ap.add_argument("--arena", help="3D 형상 설정 JSON (geometry.DEFAULT_ARENA 키 덮어쓰기)")
-    ap.add_argument("--venue", help="슈박스 공연장 설정 JSON (venue.DEFAULT_VENUE 키 덮어쓰기)")
     ap.add_argument("--no-seat-eq", action="store_true",
-                    help="arena+array에서 시스템 튜닝(공기 흡수 보정 + 좌석 측정 EQ) 끄기 (비교용)")
+                    help="시스템 튜닝(공기 흡수 보정 + 좌석 측정 EQ) 끄기 (비교용)")
     ap.add_argument("--hrtf", default="ku100",
                     help="HRTF: ku100 = Neumann KU100 더미헤드 실측 (기본, 처음 실행 때 내려받음, CC BY 3.0. "
                          "못 받으면 sphere로 대신), sphere = 구형 머리 모델, 또는 SOFA 파일 경로")
@@ -52,10 +48,9 @@ def main(argv=None):
     post = a.post if a.post is not None else (8.0 if crowd else 4.0)
     opt = Options(rt60=a.rt60, wet=a.wet, width=a.width, voicing=a.voicing, crowd=crowd, crowd_db=a.crowd_db,
                   crowd_file=a.crowd_file, pre=pre, post=post, lufs=a.lufs, true_peak=a.true_peak,
-                  ir_file=a.ir, seed=a.seed, venue_model=a.venue_model, pa_model=a.pa_model,
+                  ir_file=a.ir, seed=a.seed, pa_model=a.pa_model,
                   rays=a.rays, hrtf=a.hrtf, seat_eq=not a.no_seat_eq,
-                  arena_overrides=json.load(open(a.arena, encoding="utf-8")) if a.arena else {},
-                  venue_overrides=json.load(open(a.venue, encoding="utf-8")) if a.venue else {})
+                  arena_overrides=json.load(open(a.arena, encoding="utf-8")) if a.arena else {})
     try:
         mix = load_stereo(a.input)
     except ValueError as e:

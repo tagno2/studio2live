@@ -6,7 +6,7 @@
 import numpy as np
 from scipy import signal
 
-from .ambisonics import n_channels, sh
+from .ambisonics import ORDER, fib_sphere, n_channels, sh
 from .dsp import FS, apply_sos, env_curve, rbj
 
 
@@ -93,13 +93,26 @@ def _recorded_segment(kind, n, s_rel, order, rec):
     return out
 
 
-def build_crowd(total, song_start, song_end, venue, rng, recording=None):
-    """관객 구간 목록 [(시작 샘플, 앰비소닉 (C, n))]. 공연장 확산 잔향 포함, 레벨 미정규화."""
-    order = venue.order
+def diffuse_tail(rt, rng, order=ORDER, start=0, n_dirs=64):
+    """64방향 독립 잡음 × 지수 감쇠(RT60 = rt) → 앰비소닉 확산 잔향 (C, T). 레벨 미정규화."""
+    T = start + int(rt * 1.2 * FS)
+    az, el = fib_sphere(n_dirs)
+    Y = sh(order, az, el)                            # (K, C)
+    t = np.arange(T - start) / FS
+    env = np.exp(-6.91 * t / rt) * (1 - np.exp(-t / 0.06))
+    noise = rng.standard_normal((n_dirs, T - start)).astype(np.float32) * env[None, :].astype(np.float32)
+    out = np.zeros((Y.shape[1], T))
+    out[:, start:] = Y.T @ noise
+    return out
+
+
+def build_crowd(total, song_start, song_end, rt, rng, recording=None, order=ORDER):
+    """관객 구간 목록 [(시작 샘플, 앰비소닉 (C, n))]. 공연장 확산 잔향(RT60 = rt, 아레나 대역 중앙값) 포함,
+    레벨 미정규화."""
     intro_end = min(total, song_start + int(3.0 * FS))
     segs = [("intro", 0, intro_end, song_start / FS),
             ("outro", song_end, total, 0.0)]
-    tail = venue.diffuse_tail(int(0.02 * FS), float(np.median(venue.rt)), rng)
+    tail = diffuse_tail(rt, rng, order, start=int(0.02 * FS))
     tail /= np.sqrt(np.sum(tail[0] ** 2)) + 1e-12
     tail = apply_sos([rbj("lp", 6000), rbj("hp", 80)], tail)
     out = []
