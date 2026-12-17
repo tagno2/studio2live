@@ -1,4 +1,4 @@
-"""B안 3단계: 방향성 레이트레이싱과 후기 잔향 합성.
+"""2단계 공연장 음향 (잔향): 방향성 레이트레이싱과 후기 잔향 합성.
 
 음원에서 광선을 고르게 쏘고, 면에 닿을 때마다 산란 계수만큼의 확률로 난반사(램버트),
 아니면 정반사시킨다. 청취 위치 둘레 반경 r 수신 구를 지나는 광선의 도착 시간·방향·대역 에너지를 모은다.
@@ -471,7 +471,7 @@ def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=Non
     for (name, c, grp, dg), det in zip(srcs, dets):
         split = grp is not None and grp.kind == "main" and direct_hrtf
         res = ism.early_ir(c, seat, T, q=q, amp=None if grp is None else grp.amp, wet=wet, split_direct=split)
-        early, arr = res[0], res[1]
+        early = res[0]
         tail = det.tail_ir(liner, rng, T, q=q, wet=wet)
         d0 = int(np.linalg.norm(c - seat) / C_SOUND * FS)
         ir = early + tail

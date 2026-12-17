@@ -1,4 +1,4 @@
-"""2단계 공연장 음향: PA 스피커 → 중앙 좌석의 3차 앰비소닉 임펄스 응답(IR) 시뮬레이션.
+"""2단계 공연장 음향 (비교용 슈박스, --venue-model shoebox): PA 스피커 → 중앙 좌석의 3차 앰비소닉 임펄스 응답(IR) 시뮬레이션.
 
 실측이 불가하므로 하이브리드 모델을 쓴다.
   * 초기 반사: 직육면체(슈박스) 근사 이미지 소스법, 기본 3차 반사까지
@@ -12,8 +12,8 @@ import numpy as np
 
 from .ambisonics import ORDER, fib_sphere, n_channels, sh
 from .dsp import C_SOUND, FS, undb
+from .geometry import AIR_DB_PER_M, BANDS
 
-BANDS = np.array([63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], float)
 I500 = 3  # BANDS에서 500 Hz 위치
 
 # KSPO돔급 15,000석 실내 아레나 근사값. 실측치가 아니며 --venue JSON으로 덮어쓸 수 있다.
@@ -25,7 +25,7 @@ DEFAULT_VENUE = {
     # 근거: 국내 대형 체육관 문헌(만석 추정 2.7 s @500 Hz) + 콘서트용 흡음 가정 → 목표 2.0~2.7 s
     "rt60_shape": [3.0, 2.8, 2.4, 2.1, 2.0, 1.8, 1.5, 1.1, 0.8],
     # 공기 흡음 (dB/m, 20°C / 50%RH 근사)
-    "air_db_per_m": [0.0001, 0.0004, 0.0011, 0.0019, 0.0037, 0.0097, 0.0328, 0.117, 0.30],
+    "air_db_per_m": list(AIR_DB_PER_M),
     # 라인어레이 PA 지향 계수 Q (저역은 거의 무지향)
     "pa_q": [1.5, 2.0, 3.0, 5.0, 8.0, 12.0, 16.0, 20.0, 20.0],
     # 방 좌표 (m). 무대는 x가 작은 쪽
