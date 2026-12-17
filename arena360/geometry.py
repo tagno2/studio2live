@@ -1,7 +1,6 @@
-"""3D 아레나 형상: 원형 볼(bowl) 메시와 면별 재질, Eyring 잔향 계산과 지붕 흡음 보정.
+"""2단계 공연장 음향 (형상): 파라메트릭 3D 원형 볼(bowl) 메시와 면별 재질, Eyring 잔향 계산과 지붕 흡음 보정.
 
-B안 1단계. 공연장 IR 계산(이미지 소스·레이트레이싱)이 쓸 삼각형 메시를 만든다.
-아직 렌더링 경로(`venue.py`)에는 연결하지 않는다.
+몇 개의 치수(DEFAULT_ARENA)로 공연장 IR 계산(ism.py 이미지 소스·raytrace.py 레이트레이싱)이 쓸 삼각형 메시를 만든다.
 
 좌표(방 기준, m): 원점 = 플로어 중앙 바닥, x = 무대 반대쪽(무대는 -x 끝), z = 위.
 청취자가 무대(-x)를 바라보면 왼쪽이 -y다 (venue.py의 방 좌표와 같은 관례).
@@ -19,11 +18,11 @@ import json
 
 import numpy as np
 
-# venue.BANDS와 같은 9개 옥타브 대역 (63 Hz ~ 16 kHz)
+# 9개 옥타브 대역 (63 Hz ~ 16 kHz). venue.py·pa_array.py도 이 값을 쓴다
 BANDS = np.array([63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], float)
 I500 = 3
 
-# 공기 흡음 (dB/m, 20°C / 50%RH 근사). venue.DEFAULT_VENUE와 같은 값.
+# 공기 흡음 (dB/m, 20°C / 50%RH 근사). venue.DEFAULT_VENUE도 이 값을 쓴다.
 AIR_DB_PER_M = [0.0001, 0.0004, 0.0011, 0.0019, 0.0037, 0.0097, 0.0328, 0.117, 0.30]
 
 # 재질: 대역별 흡음률(alpha)과 산란 계수(scatter). 일반적인 흡음률 표 수준의 근사값.
@@ -393,7 +392,7 @@ def eyring_rt60(mesh, liner=0.0, air_db_per_m=AIR_DB_PER_M, materials=MATERIALS)
     """대역별 Eyring RT60 (s). 4mV 공기 흡음 포함.
 
     주의: 흡음이 바닥(관객)과 천장에 몰린 공간에서는 Eyring이 잔향을 짧게 잡는 경향이 있다.
-    최종 보정은 레이트레이싱 결과로 다시 한다(3주차).
+    최종 보정은 레이트레이싱 결과로 다시 한다(raytrace.calibration_trace).
     """
     V = mesh.volume()
     areas = mesh.area_by_material()

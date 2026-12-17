@@ -33,7 +33,7 @@ class Options:
     lufs: float = -14.0
     true_peak: float = -1.0
     ir_file: str | None = None  # 외부 AmbiX IR (지정 시 시뮬레이션 대신)
-    venue_model: str = "arena"  # "arena" = 3D 원형 볼 (B안), "shoebox" = 이전 직육면체 근사
+    venue_model: str = "arena"  # "arena" = 3D 원형 볼 (기본), "shoebox" = 이전 직육면체 근사 (비교용)
     pa_model: str = "array"     # arena 전용: "array" = 라인어레이+서브, "point" = 점음원 + 1/Q 근사
     rays: int = 100_000         # arena 레이트레이싱 광선 수 (음원 묶음당)
     arena_overrides: dict = field(default_factory=dict)   # geometry.DEFAULT_ARENA 덮어쓰기
@@ -97,7 +97,7 @@ def render(mix, opt: Options, log=print):
     directs = arena_rep.pop("direct", None) if arena_rep else None
     direct = min(delays) - d0
 
-    # 4) 바이노럴: IR을 먼저 디코딩 (위 메모 참고)
+    # 4) 바이노럴: IR을 먼저 디코딩 (위 메모 참고). 관객(3)보다 먼저 계산해 디코더를 같이 쓴다
     hrtf = binaural.resolve(opt.hrtf, log=log)
     brirs = [binaural.decode(ir, venue.order, hrtf=hrtf) for ir in irs]
     if directs:

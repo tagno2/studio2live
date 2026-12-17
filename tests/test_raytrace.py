@@ -2,7 +2,6 @@ import numpy as np
 import pytest
 
 from arena360 import geometry as g
-from arena360.analysis import decay_time
 from arena360.dsp import C_SOUND, FS
 from arena360.raytrace import RayTracer, arena_irs
 
