@@ -216,43 +216,50 @@ def air_compensate(ir, dist, T, air_db_per_m=geo.AIR_DB_PER_M):
     return np.fft.irfft(np.fft.rfft(ir, axis=-1) * g[None, :], T, axis=-1)
 
 
-SEAT_EQ_RANGE = (100.0, 16000.0)   # 보정하는 대역 (Hz). 아래는 서브·방 모드 영역이라 건드리지 않는다
-SEAT_EQ_CUT_DB = 6.0              # 최대 감쇠
-SEAT_EQ_BOOST_DB = 3.0            # 최대 부스트. 간섭으로 생긴 골은 부스트해도 안 메워지므로 작게 (현장 관례)
-SEAT_EQ_WINDOW_S = 0.05
+EAR_EQ_TOP_HZ = 2000.0            # 귀 기준 좌석 EQ가 보정하는 위쪽 끝. 그 위(존재감·고역)는 HRTF 그대로 둔다
+EAR_EQ_CUT_DB = 6.0               # 최대 감쇠
+EAR_EQ_BOOST_DB = 3.0             # 최대 부스트. 간섭 골은 부스트로 다 메우지 않는다 (현장 관례)
+EAR_EQ_LF_SHELF_DB = 5.0          # 록 공연 관례: 100 Hz 아래 +4~6 dB 쉘프 (125 Hz 위는 평탄)
+EAR_EQ_WINDOW_S = 0.05
 
 
-def seat_tuning(irs, direct, T, directs=()):
-    """좌석 측정 기반 시스템 EQ. irs: [L 입력 IR, R 입력 IR] (C, T) 앰비소닉, direct: 직접음 표본 위치.
-    directs: 앰비소닉에서 따로 뺀 직접음 [(압력 IR (T,), 방위, 고각), ...]. 측정(W)에 더하고 같은 EQ를 건다.
+def ear_target_db(fc):
+    """라이브 시스템 목표 곡선 (dB, 기준 대역 평균 = 0): 125 Hz~2 kHz 평탄, 100 Hz 아래 +5 dB 쉘프."""
+    lf = np.log2(np.asarray(fc, float))
+    return EAR_EQ_LF_SHELF_DB * np.clip((np.log2(125.0) - lf) / (np.log2(125.0) - np.log2(100.0)), 0, 1)
 
-    측정: 가운데 음원(L = R)의 W 채널(무지향 마이크)을 직접음 2 ms 전 ~ 50 ms 뒤로 잘라 1/3옥타브 세기.
-    500 Hz~4 kHz 평균을 기준으로 평탄하게 맞추는 이득, 감쇠 최대 6 dB·부스트 최대 3 dB. 반환 (EQ 적용한 irs, {중심 주파수: dB}, EQ 적용한 directs).
+
+def ear_tuning(brirs, direct):
+    """귀 기준 좌석 EQ (2026-12-17). brirs: [L 입력 BRIR, R 입력 BRIR] (2, T), direct: 직접음 표본 위치.
+
+    측정: 가운데 음원(L = R) 바이노럴 응답 brirs[0] + brirs[1]을 직접음 2 ms 전 ~ 50 ms 뒤로 잘라,
+    두 귀 세기 평균의 1/3옥타브 값. 실제 FOH 측정 마이크와 달리 귀 위치라서 좌우 PA 가운데 상의
+    귀 간섭(1 kHz 골, 저역 +6 dB 합산)까지 보인다. 63 Hz~2 kHz를 ear_target_db에 맞추고 (감쇠 ≤6 dB,
+    부스트 ≤3 dB), 2~2.5 kHz에서 0 dB로 이어 위쪽은 건드리지 않는다.
+    반환 (EQ 적용한 brirs, {중심 주파수: dB}).
     """
-    w = irs[0][0] + irs[1][0]
-    for p, _, _ in directs:
-        w = w + p                                  # SN3D W = 평면파 압력
+    m = brirs[0] + brirs[1]
+    T = m.shape[-1]
     a = max(0, direct - int(0.002 * FS_))
-    b = min(T, direct + int(SEAT_EQ_WINDOW_S * FS_))
-    x = np.zeros(T)
-    x[a:b] = w[a:b]
+    b = min(T, direct + int(EAR_EQ_WINDOW_S * FS_))
+    x = np.zeros_like(m)
+    x[:, a:b] = m[:, a:b]
     taper = int(0.01 * FS_)
-    x[b - taper:b] *= np.hanning(2 * taper)[taper:]
-    X = np.abs(np.fft.rfft(x)) ** 2
-    f = np.fft.rfftfreq(T, 1 / FS_)
-    fc = 1000 * 2 ** (np.arange(-10, 14) / 3)                      # 100 Hz ~ 20 kHz
+    x[:, b - taper:b] *= np.hanning(2 * taper)[taper:][None, :]
+    n = max(T, 1 << 15)
+    X = np.mean(np.abs(np.fft.rfft(x, n, axis=-1)) ** 2, axis=0)
+    f = np.fft.rfftfreq(n, 1 / FS_)
+    fc = 1000 * 2 ** (np.arange(-12, 2) / 3)                       # 63 Hz ~ 1.6 kHz (+2 kHz)
     lv = np.array([10 * np.log10(X[(f >= c / 2 ** (1 / 6)) & (f < c * 2 ** (1 / 6))].mean() + 1e-30) for c in fc])
-    ref = lv[(fc >= 500) & (fc <= 4000)].mean()
-    eq = np.clip(ref - lv, -SEAT_EQ_CUT_DB, SEAT_EQ_BOOST_DB)
-    eq[(fc < SEAT_EQ_RANGE[0]) | (fc > SEAT_EQ_RANGE[1])] = 0.0
-    # 100 Hz 아래는 0 dB로 이어지게 (80 Hz에서 0)
-    centers = np.r_[80.0, fc]
-    gains = np.r_[0.0, eq]
-    g = _band_curve(f, centers, gains)
-    out = [np.fft.irfft(np.fft.rfft(ir, axis=-1) * g[None, :], T, axis=-1) for ir in irs]
-    dout = [[np.fft.irfft(np.fft.rfft(p) * g, T), az, el] for p, az, el in directs]
-    keep = (fc >= SEAT_EQ_RANGE[0]) & (fc <= SEAT_EQ_RANGE[1])
-    return out, dict(zip(fc[keep], eq[keep])), dout
+    ref = lv[(fc >= 400) & (fc <= 2000)].mean()
+    eq = np.clip(ear_target_db(fc) - (lv - ref), -EAR_EQ_CUT_DB, EAR_EQ_BOOST_DB)
+    eq[-1] *= 0.5                                                   # 2 kHz는 절반만
+    centers = np.r_[fc, 2500.0]
+    gains = np.r_[eq, 0.0]
+    fT = np.fft.rfftfreq(T, 1 / FS_)
+    g = _band_curve(fT, centers, gains)
+    out = [np.fft.irfft(np.fft.rfft(br, axis=-1) * g[None, :], T, axis=-1) for br in brirs]
+    return out, dict(zip(fc, eq))
 
 
 def summary(cfg=None):

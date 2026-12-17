@@ -426,9 +426,8 @@ def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=Non
     레이트레이싱 500 Hz T30이 rt60_500이 되도록 정한다. 방의 성질이라 PA 지향과 무관하다. 닿지 못하면
     가장 가까운 끝값을 쓰고 report["reached"] = False로 알린다. 난수는 rng 하나에서만 뽑는다.
     wet: 반사·잔향 진폭 배율 (직접음은 그대로).
-    seat_eq: "array"일 때 시스템 튜닝 가정을 더한다 (2026-12-16, 보컬이 먹먹하다는 피드백):
-        (1) 묶음별로 좌석까지의 공기 흡수를 되돌리는 EQ, (2) 좌석 무지향(W) 응답 0~50 ms를 1/3옥타브로 재서
-        평탄하게 맞추는 EQ (감쇠 최대 6 dB, 부스트 최대 3 dB). 실제 시스템 엔지니어가 FOH에서 측정 마이크로 하는 튜닝에 해당한다.
+    seat_eq: "array"일 때 묶음별로 좌석까지의 공기 흡수를 되돌리는 EQ를 건다 (시스템 프로세서 가정,
+        2026-12-16). 좌석 측정 EQ는 바이노럴로 바꾼 뒤 귀 기준으로 pipeline이 건다 (pa_array.ear_tuning).
     direct_hrtf: "array"일 때 메인 직접음을 앰비소닉에서 빼서 report["direct"]로 돌려준다
         ([채널별 (압력 IR (T,), 방위, 고각 라디안)]). 파이프라인이 원래 HRTF로 바로 렌더링한다.
         3차 앰비소닉으로는 좌우 PA 두 직접음의 귀 간섭(가운데 상의 콤 필터)이 2 kHz 위에서 틀어져
@@ -521,9 +520,6 @@ def arena_irs(cfg=None, rt60_500=2.0, rng=None, q=None, n_rays=100_000, seed=Non
         delays = [p[2] for p in mains]
         groups = {p[0].name: {"center": [round(float(x), 2) for x in p[0].center],
                               "seat_delay_ms": round(p[2] / FS * 1000, 1)} for p in parts}
-        if seat_eq:
-            irs, eq_db, direct_list = pa_array.seat_tuning(irs, delays[0], T, direct_list)
-            groups["seat_eq_db"] = {f"{c:.0f}": round(float(v), 1) for c, v in eq_db.items()}
     report = {"roof_liner_fraction": float(liner), "reached": bool(ok), "pa_model": pa_model,
               "calib_seeds": int(calib_seeds),
               "rt60_raytrace": [float(x) for x in rt], "groups": groups}

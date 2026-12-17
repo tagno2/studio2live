@@ -23,7 +23,8 @@ from .venue import Venue, load_venue
 class Options:
     rt60: float = 2.0          # 500 Hz 만석 RT60 목표 (s). 2026-12-15 결정으로 2.3 → 2.0
     wet: float = 1.0           # 반사·잔향 레벨 배율
-    width: float = 0.75        # PA 스테레오 폭 (1 = 원본)
+    width: float = 1.0         # PA 스테레오 폭 (1 = 원본). 2026-12-17: 중앙 좌석은 좌우를 다 들어서 0.75 → 1.0
+    voicing: str = "auto"      # 곡별 라이브 보이싱: "auto" (입력 분석) 또는 "off"
     crowd: bool = False        # 2026-12-15 사용자 결정: 합성 환호가 기계음처럼 들려 기본 꺼짐
     crowd_db: float = -6.0     # 곡 끝 환호 레벨 (곡 RMS 대비 dB)
     crowd_file: str | None = None
@@ -62,7 +63,7 @@ def render(mix, opt: Options, log=print):
     arena_rep = None
 
     # 1) 라이브 PA 처리
-    pa = pa_process(mix, width=opt.width)
+    pa = pa_process(mix, width=opt.width, voicing=opt.voicing, log=log)
     N = pa.shape[1]
 
     # 2) 공연장 음향: PA L/R → 중앙 좌석 3차 앰비소닉 IR
@@ -102,6 +103,12 @@ def render(mix, opt: Options, log=print):
     if directs:
         for i, (p, az, el) in enumerate(directs):
             brirs[i] = brirs[i] + binaural.render_direct(p[d0:], az, el, hrtf)
+    ear_eq = None
+    if opt.seat_eq and arena_rep is not None and opt.pa_model == "array":
+        from .pa_array import ear_tuning
+        brirs, ear_eq = ear_tuning(brirs, direct)
+        log("[튜닝] 귀 기준 좌석 EQ (dB): " + ", ".join(f"{c:.0f} Hz {v:+.1f}" for c, v in ear_eq.items()
+                                                  if abs(v) >= 0.5))
 
     pre, post = int(opt.pre * FS), int(opt.post * FS)
     total = pre + N + post
@@ -139,6 +146,7 @@ def render(mix, opt: Options, log=print):
     rep = {
         "venue_model": "ir_file" if opt.ir_file else opt.venue_model,
         "arena": arena_rep,
+        "ear_eq_db": {f"{c:.0f}": round(float(v), 1) for c, v in ear_eq.items()} if ear_eq else None,
         "hrtf": "sphere" if hrtf == "sphere" else "sofa:" + hrtf.split("/")[-1],
         "rt60_500": float(venue.rt[3]),
         "song_start_s": song_start / FS,
