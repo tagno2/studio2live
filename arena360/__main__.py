@@ -15,7 +15,11 @@ def main(argv=None):
     ap.add_argument("output", help="출력 바이노럴 wav (48 kHz / 24bit)")
     ap.add_argument("--rt60", type=float, default=2.0, help="500 Hz 만석 잔향 시간 (s, 기본 2.0)")
     ap.add_argument("--wet", type=float, default=1.0, help="반사·잔향 레벨 배율 (명료도 조절, 기본 1.0)")
-    ap.add_argument("--width", type=float, default=0.75, help="PA 스테레오 폭 (1 = 원본, 기본 0.75)")
+    ap.add_argument("--width", type=float, default=1.0,
+                    help="PA 스테레오 폭: 좌우 차이 성분(S) 배율 (1 = 원본, 기본. 0 = 모노)")
+    ap.add_argument("--voicing", choices=["auto", "off"], default="auto",
+                    help="곡별 라이브 보이싱: auto = 입력 믹스를 분석해 보컬 존재감·저중역·좌우 기타 비켜 주기를 "
+                         "자동으로 정함 (기본), off = 안 함")
     ap.add_argument("--crowd", action="store_true",
                     help="관객 환호·박수 켜기 (기본 꺼짐: 2026-12-15 사용자 결정, 합성 환호가 기계음처럼 들림)")
     ap.add_argument("--no-crowd", action="store_true", help=argparse.SUPPRESS)   # 예전 옵션 호환 (기본이 꺼짐)
@@ -46,7 +50,7 @@ def main(argv=None):
     crowd = (a.crowd or bool(a.crowd_file)) and not a.no_crowd
     pre = a.pre if a.pre is not None else (4.0 if crowd else 0.5)
     post = a.post if a.post is not None else (8.0 if crowd else 4.0)
-    opt = Options(rt60=a.rt60, wet=a.wet, width=a.width, crowd=crowd, crowd_db=a.crowd_db,
+    opt = Options(rt60=a.rt60, wet=a.wet, width=a.width, voicing=a.voicing, crowd=crowd, crowd_db=a.crowd_db,
                   crowd_file=a.crowd_file, pre=pre, post=post, lufs=a.lufs, true_peak=a.true_peak,
                   ir_file=a.ir, seed=a.seed, venue_model=a.venue_model, pa_model=a.pa_model,
                   rays=a.rays, hrtf=a.hrtf, seat_eq=not a.no_seat_eq,

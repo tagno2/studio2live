@@ -32,7 +32,8 @@ python -m arena360 input.wav output.wav
 | `--pa-model` | array | arena 전용. `array` = 라인어레이·서브 지향 패턴, `point` = 점음원 + 평균 지향 계수 1/Q |
 | `--rays` | 100000 | arena 레이트레이싱 광선 수(음원 묶음당). 기본값으로 4코어에서 약 1분 반 |
 | `--wet` | 1.0 | 반사·잔향 양. 보컬이 묻히면 낮춘다 |
-| `--width` | 0.75 | PA 스테레오 폭 (1 = 원본) |
+| `--width` | 1.0 | PA 스테레오 폭: 좌우 차이 성분 배율 (1 = 원본, 0 = 모노) |
+| `--voicing` | auto | 곡별 라이브 보이싱. 입력을 분석해 보컬 존재감·저중역·좌우 기타 비켜 주기를 자동으로 정함. `off`로 끔 |
 | `--pre` / `--post` | 0.5 / 4 | 곡 앞 구간, 곡 뒤 잔향 구간(초). 관객을 켜면 4 / 8 |
 | `--crowd-db` | -6 | 곡 끝 환호 크기 (곡 RMS 대비 dB) |
 | `--crowd` | | 관객 환호·박수 켜기 (기본 꺼짐. 합성 환호가 기계음처럼 들려서) |
@@ -41,7 +42,7 @@ python -m arena360 input.wav output.wav
 | `--ir` | | 외부 AmbiX 공연장 IR (시뮬레이션 대신) |
 | `--arena` | | 3D 형상 설정 JSON (`arena360/geometry.py`의 `DEFAULT_ARENA` 키 덮어쓰기) |
 | `--venue` | | 슈박스 공연장 설정 JSON (`arena360/venue.py`의 `DEFAULT_VENUE` 키 덮어쓰기) |
-| `--no-seat-eq` | | arena+array의 시스템 튜닝(공기 흡수 보정 + 좌석 측정 EQ) 끄기, 비교용 |
+| `--no-seat-eq` | | arena+array의 시스템 튜닝(공기 흡수 보정 + 귀 기준 좌석 EQ) 끄기, 비교용 |
 | `--hrtf` | ku100 | `ku100` = Neumann KU100 더미헤드 실측 HRTF + MagLS(처음 실행 때 약 3.4 MB 내려받음), `sphere` = 구형 머리 모델, 또는 SOFA 파일 경로 |
 | `--seed` | 7 | 같은 시드면 같은 결과 |
 
