@@ -217,15 +217,17 @@ def air_compensate(ir, dist, T, air_db_per_m=geo.AIR_DB_PER_M):
     return np.fft.irfft(np.fft.rfft(ir, axis=-1) * g[None, :], T, axis=-1)
 
 
-EAR_EQ_TOP_HZ = 2000.0            # 귀 기준 좌석 EQ가 보정하는 위쪽 끝. 그 위(존재감·고역)는 HRTF 그대로 둔다
+EAR_EQ_TOP_HZ = 8000.0            # 귀 기준 좌석 EQ가 보정하는 위쪽 끝. 2026-12-18: 2 kHz → 8 kHz
+                                  # (2~6 kHz가 원곡보다 +5~10 dB 떠서 코러스가 튀고 메인 보컬 몸통이 묻힘)
 EAR_EQ_CUT_DB = 6.0               # 최대 감쇠
 EAR_EQ_BOOST_DB = 3.0             # 최대 부스트. 간섭 골은 부스트로 다 메우지 않는다 (현장 관례)
-EAR_EQ_LF_SHELF_DB = 5.0          # 록 공연 관례: 100 Hz 아래 +4~6 dB 쉘프 (125 Hz 위는 평탄)
+EAR_EQ_LF_SHELF_DB = 2.0          # 100 Hz 아래 쉘프. 2026-12-18: 5 → 2 dB. 잔향·서브가 저역을 더 얹어
+                                  # 출력 저역이 원곡보다 +7~12 dB였음 (킥 과다). 지금 출력은 +2~5 dB
 EAR_EQ_WINDOW_S = 0.05
 
 
 def ear_target_db(fc):
-    """라이브 시스템 목표 곡선 (dB, 기준 대역 평균 = 0): 125 Hz~2 kHz 평탄, 100 Hz 아래 +5 dB 쉘프."""
+    """라이브 시스템 목표 곡선 (dB, 기준 400 Hz~2 kHz 평균 = 0): 125 Hz 위 평탄, 100 Hz 아래 쉘프."""
     lf = np.log2(np.asarray(fc, float))
     return EAR_EQ_LF_SHELF_DB * np.clip((np.log2(125.0) - lf) / (np.log2(125.0) - np.log2(100.0)), 0, 1)
 
@@ -235,8 +237,8 @@ def ear_tuning(brirs, direct):
 
     측정: 가운데 음원(L = R) 바이노럴 응답 brirs[0] + brirs[1]을 직접음 2 ms 전 ~ 50 ms 뒤로 잘라,
     두 귀 세기 평균의 1/3옥타브 값. 실제 FOH 측정 마이크와 달리 귀 위치라서 좌우 PA 가운데 상의
-    귀 간섭(1 kHz 골, 저역 +6 dB 합산)까지 보인다. 63 Hz~2 kHz를 ear_target_db에 맞추고 (감쇠 ≤6 dB,
-    부스트 ≤3 dB, 2 kHz는 부스트만 절반), 2~2.5 kHz에서 0 dB로 이어 위쪽은 건드리지 않는다.
+    귀 간섭(1 kHz 골, 저역 +6 dB 합산)과 귀바퀴 공명(2~6 kHz 솟음)까지 보인다. 63 Hz~EAR_EQ_TOP_HZ(8 kHz)를
+    ear_target_db에 맞추고 (감쇠 ≤6 dB, 부스트 ≤3 dB, 맨 위 대역은 절반), 그 위 1/3옥타브에서 0 dB로 잇는다.
     반환 (EQ 적용한 brirs, {중심 주파수: dB}).
     """
     m = brirs[0] + brirs[1]
@@ -253,12 +255,13 @@ def ear_tuning(brirs, direct):
     top = int(round(3 * np.log2(EAR_EQ_TOP_HZ / 1000)))
     fc = 1000 * 2 ** (np.arange(-12, top + 1) / 3)                 # 63 Hz ~ 2 kHz (1/3옥타브)
     lv = np.array([10 * np.log10(X[(f >= c / 2 ** (1 / 6)) & (f < c * 2 ** (1 / 6))].mean() + 1e-30) for c in fc])
-    ref = lv[(fc >= 400) & (fc <= EAR_EQ_TOP_HZ * 1.01)].mean()
+    ref = lv[(fc >= 400) & (fc <= 2000 * 1.01)].mean()                # 기준: 400 Hz~2 kHz 평균
     eq = np.clip(ear_target_db(fc) - (lv - ref), -EAR_EQ_CUT_DB, EAR_EQ_BOOST_DB)
-    # 맨 위(2 kHz)는 절반만, 감쇠는 하지 않는다: 2 kHz 위 존재감은 곡별 보이싱(보컬 3 kHz)이 맡는데
-    # 여기서 깎으면 그 부스트를 상쇄한다 (2026-12-17 사용자 피드백 "보컬이 더 쨍해야")
-    eq[-1] = 0.5 * max(eq[-1], 0.0)
-    centers = np.r_[fc, 2500.0]
+    eq[-1] *= 0.5                                                   # 맨 위 대역은 절반만
+    if EAR_EQ_TOP_HZ <= 2000:
+        # 2 kHz까지만 볼 때는 감쇠하지 않는다 (2026-12-17 사용자 피드백 "보컬이 더 쨍해야")
+        eq[-1] = max(eq[-1], 0.0)
+    centers = np.r_[fc, EAR_EQ_TOP_HZ * 2 ** (1 / 3)]
     gains = np.r_[eq, 0.0]
     fT = np.fft.rfftfreq(T, 1 / FS)
     g = _band_curve(fT, centers, gains)
