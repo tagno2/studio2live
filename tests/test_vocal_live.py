@@ -141,3 +141,16 @@ def test_stem_length_matches_mix(tmp_path, bad):
     write_wav(str(p), np.zeros((2, 100)))
     assert load_stem(str(p), 150).shape == (2, 150)
     assert load_stem(str(p), 50).shape == (2, 50)
+
+
+def test_moving_delay_has_no_interpolation_sidebands():
+    """지연이 계속 변해도 고역 사인에 측대역이 생기지 않아야 한다 (라그랑주 3차 보간은 −37 dB였음)."""
+    n = FS * 2
+    x = np.sin(2 * np.pi * 9000 * np.arange(n) / FS)[None]
+    d = pitch.delay_from_cents(np.full(201, 15.0), n)
+    y = pitch.fractional_read(x, np.arange(n) - d)[0][FS // 2:FS // 2 + FS]
+    S = np.abs(np.fft.rfft(y * np.blackman(len(y)))) ** 2
+    f = np.fft.rfftfreq(len(y), 1 / FS)
+    pk = f[np.argmax(S)]
+    assert abs(pk - 9000 * 2 ** (15 / 1200)) < 2
+    assert 10 * np.log10(S[np.abs(f - pk) >= 20].sum() / S[np.abs(f - pk) < 20].sum()) < -70

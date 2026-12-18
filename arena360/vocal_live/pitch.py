@@ -96,19 +96,39 @@ def delay_from_cents(c_frames, n):
     return d
 
 
-def fractional_read(x, pos):
-    """x (채널, N)를 실수 위치 pos에서 4점 라그랑주(3차) 보간으로 읽는다. 정수 위치면 원래 값 그대로."""
+SINC_TAPS = 32          # 창 씌운 싱크 보간 길이 (짝수)
+SINC_BETA = 8.6         # 카이저 창
+
+
+def fractional_read(x, pos, chunk=1 << 16):
+    """x (채널, N)를 실수 위치 pos에서 카이저 창 싱크(32탭)로 읽는다. 정수 위치면 원래 값 그대로.
+
+    처음엔 4점 라그랑주(3차)를 썼는데, 지연이 계속 변하면 소수부가 초당 수백 번 돌면서 고역 진폭이
+    그 속도로 흔들려 9 kHz 사인에서 측대역이 −37 dB까지 생겼다 (2026-12-18 사용자 청감 "지직거림").
+    싱크 32탭은 같은 조건에서 −90 dB 아래.
+    """
     n = x.shape[-1]
-    i = np.floor(pos).astype(np.int64)
-    f = pos - i
-    w = (-f * (f - 1) * (f - 2) / 6, (f + 1) * (f - 1) * (f - 2) / 2,
-         -(f + 1) * f * (f - 2) / 2, (f + 1) * f * (f - 1) / 6)
-    y = np.zeros(x.shape[:-1] + (len(pos),))
-    for k, wk in zip(range(-1, 3), w):
-        idx = i + k
-        ok = (idx >= 0) & (idx < n)
-        y += np.where(ok, x[..., np.clip(idx, 0, n - 1)], 0.0) * wk
+    half = SINC_TAPS // 2
+    xp = np.pad(x, [(0, 0)] * (x.ndim - 1) + [(half, half + 1)])
+    ks = np.arange(-half + 1, half + 1)                       # 탭 오프셋
+    y = np.empty(x.shape[:-1] + (len(pos),))
+    for s0 in range(0, len(pos), chunk):
+        p = pos[s0:s0 + chunk]
+        i = np.floor(p).astype(np.int64)
+        f = p - i
+        u = ks[None, :] - f[:, None]                          # (표본, 탭)
+        w = np.sinc(u) * _kaiser(u, half)
+        w /= w.sum(axis=1, keepdims=True)
+        w[f == 0] = (ks == 0)                                 # 정수 위치는 정확히 원래 값 (sinc 반올림 오차 제거)
+        idx = np.clip(i[:, None] + ks[None, :] + half, 0, xp.shape[-1] - 1)
+        y[..., s0:s0 + chunk] = np.einsum("...st,st->...s", xp[..., idx], w)
     return y
+
+
+def _kaiser(u, half):
+    """연속 카이저 창 (|u| ≤ half)."""
+    r = np.clip(u / half, -1, 1)
+    return np.i0(SINC_BETA * np.sqrt(1 - r ** 2)) / np.i0(SINC_BETA)
 
 
 def apply(vocal, c_frames):
