@@ -154,3 +154,11 @@ def test_moving_delay_has_no_interpolation_sidebands():
     pk = f[np.argmax(S)]
     assert abs(pk - 9000 * 2 ** (15 / 1200)) < 2
     assert 10 * np.log10(S[np.abs(f - pk) >= 20].sum() / S[np.abs(f - pk) < 20].sum()) < -70
+
+
+def test_pitch_default_on_for_stem_off_for_separation():
+    from arena360.vocal_live import resolve
+    o = VocalLiveOptions()
+    assert (resolve(o, False).pitch_cents, resolve(o, False).vib_frac) == (0.0, 0.0)
+    assert (resolve(o, True).pitch_cents, resolve(o, True).vib_frac) == (15.0, 1 / 3)
+    assert resolve(VocalLiveOptions(pitch_cents=5.0), False).pitch_cents == 5.0

@@ -47,9 +47,10 @@ def main(argv=None):
     g.add_argument("--vocal-stem", help="보컬 스템 wav. 주면 분리 대신 사용하고 --vocal-live 켜짐")
     g.add_argument("--vocal-formant", type=float, default=0.94, help="포먼트 배율 (기본 0.94 = −6%%, 1 = 끔)")
     g.add_argument("--vocal-body", type=float, default=1.5, help="몸통 EQ 배율 (기본 1.5 = 200~500 Hz +3 dB, 0 = 끔)")
-    g.add_argument("--vocal-pitch", type=float, default=15.0, help="음별 음정 오프셋 표준편차 센트 (기본 15, 0 = 끔)")
-    g.add_argument("--vocal-vibrato", type=float, default=1 / 3,
-                   help="비브라토 없는 고음 롱톤 중 비브라토를 더할 비율 (기본 0.33, 0 = 끔)")
+    g.add_argument("--vocal-pitch", type=float, default=None,
+                   help="음별 음정 오프셋 표준편차 센트 (기본: --vocal-stem이면 15, AI 분리면 0 = 끔)")
+    g.add_argument("--vocal-vibrato", type=float, default=None,
+                   help="비브라토 없는 고음 롱톤 중 비브라토를 더할 비율 (기본: 스템이면 0.33, AI 분리면 0)")
     g.add_argument("--vocal-breath-db", type=float, default=2.0, help="기존 숨 증폭 dB (기본 +2, 0 = 끔)")
     g.add_argument("--vocal-f0", choices=["auto", "crepe", "yin"], default="auto", help="음정 추적 방법")
     g.add_argument("--vocal-mix-out", help="보컬 실사화만 한 스테레오 믹스(공연장 처리 전)를 이 경로에 저장")
