@@ -38,6 +38,8 @@ class Options:
     seat_eq: bool = True        # array 전용: 공기 흡수 보정 + 좌석 측정 시스템 EQ (2026-12-16)
     hrtf: str = "ku100"         # "ku100" (기본, 못 구하면 sphere), "sphere", 또는 SOFA 파일 경로
     seed: int = 7
+    vocal_live: object = None   # vocal_live.VocalLiveOptions (None = 끔). 2026-12-17 보컬 실사화
+    vocal_mix_out: str | None = None   # 보컬 실사화만 한 믹스 저장 경로 (확인용)
 
 
 def _last_active(x, floor_db=-50.0):
@@ -51,6 +53,18 @@ def render(mix, opt: Options, log=print):
     rng = np.random.default_rng(opt.seed)
     C = n_channels(ORDER)
     arena_rep = None
+
+    # 0) 보컬 실사화 (선택): 분리 보컬에 라이브 질감·숨 → 다시 믹스
+    vocal_rep = None
+    if opt.vocal_live is not None:
+        from .vocal_live import process as vocal_live_process
+        mix, vocal_rep = vocal_live_process(mix, opt.vocal_live, log=log)   # 난수 안 씀 → 공연장 IR 그대로
+        if opt.vocal_mix_out:
+            from .dsp import write_wav
+            pk = float(np.max(np.abs(mix)))
+            g = 1.0 / pk if pk > 1.0 else 1.0        # 24bit 저장에서 잘리지 않게 (내부 처리는 그대로)
+            write_wav(opt.vocal_mix_out, mix * g)
+            log(f"[보컬] 실사화 믹스 저장: {opt.vocal_mix_out}" + (f" (피크 넘침 → {20 * np.log10(g):.1f} dB)" if g < 1 else ""))
 
     # 1) 라이브 PA 처리
     pa = pa_process(mix, width=opt.width, voicing=opt.voicing, log=log)
@@ -133,6 +147,7 @@ def render(mix, opt: Options, log=print):
     rep = {
         "venue_model": "ir_file" if opt.ir_file else "arena",
         "arena": arena_rep,
+        "vocal_live": vocal_rep,
         "ear_eq_db": {f"{c:.0f}": round(float(v), 1) for c, v in ear_eq.items()} if ear_eq else None,
         "hrtf": "sphere" if hrtf == "sphere" else "sofa:" + hrtf.split("/")[-1],
         "rt60_500": float(arena_rep["rt60_raytrace"][3]) if arena_rep else opt.rt60,
