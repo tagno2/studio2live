@@ -54,12 +54,11 @@ def render(mix, opt: Options, log=print):
     C = n_channels(ORDER)
     arena_rep = None
 
-    # 0) 보컬 실사화 (선택): 분리 보컬에 라이브 질감·피치·숨 → 다시 믹스
+    # 0) 보컬 실사화 (선택): 분리 보컬에 라이브 질감·숨 → 다시 믹스
     vocal_rep = None
     if opt.vocal_live is not None:
         from .vocal_live import process as vocal_live_process
-        # 자식 난수기: 본 rng 흐름을 소비하지 않아 보컬 실사화를 켜도 공연장 IR은 같은 시드면 그대로다
-        mix, vocal_rep = vocal_live_process(mix, opt.vocal_live, rng.spawn(1)[0], log=log)
+        mix, vocal_rep = vocal_live_process(mix, opt.vocal_live, log=log)   # 난수 안 씀 → 공연장 IR 그대로
         if opt.vocal_mix_out:
             from .dsp import write_wav
             pk = float(np.max(np.abs(mix)))

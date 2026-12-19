@@ -43,16 +43,12 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=7, help="난수 시드 (같은 시드 = 같은 결과)")
     g = ap.add_argument_group("보컬 실사화 (2026-12-17, 히게단 스튜디오/라이브 4쌍 비교로 정한 기본값)")
     g.add_argument("--vocal-live", action="store_true",
-                   help="보컬을 AI로 분리해 라이브 질감·피치·숨 처리 후 다시 섞음 (pip install -e .[vocal] 필요)")
+                   help="보컬을 AI로 분리해 라이브 질감·숨 처리 후 다시 섞음 (pip install -e .[vocal] 필요)")
     g.add_argument("--vocal-stem", help="보컬 스템 wav. 주면 분리 대신 사용하고 --vocal-live 켜짐")
     g.add_argument("--vocal-formant", type=float, default=0.94, help="포먼트 배율 (기본 0.94 = −6%%, 1 = 끔)")
     g.add_argument("--vocal-body", type=float, default=1.5, help="몸통 EQ 배율 (기본 1.5 = 200~500 Hz +3 dB, 0 = 끔)")
-    g.add_argument("--vocal-pitch", type=float, default=None,
-                   help="음별 음정 오프셋 표준편차 센트 (기본: --vocal-stem이면 15, AI 분리면 0 = 끔)")
-    g.add_argument("--vocal-vibrato", type=float, default=None,
-                   help="비브라토 없는 고음 롱톤 중 비브라토를 더할 비율 (기본: 스템이면 0.33, AI 분리면 0)")
     g.add_argument("--vocal-breath-db", type=float, default=2.0, help="기존 숨 증폭 dB (기본 +2, 0 = 끔)")
-    g.add_argument("--vocal-f0", choices=["auto", "crepe", "yin"], default="auto", help="음정 추적 방법")
+    g.add_argument("--vocal-f0", choices=["auto", "crepe", "yin"], default="auto", help="숨 후보를 찾는 음정 추적 방법")
     g.add_argument("--vocal-mix-out", help="보컬 실사화만 한 스테레오 믹스(공연장 처리 전)를 이 경로에 저장")
     a = ap.parse_args(argv)
 
@@ -67,7 +63,6 @@ def main(argv=None):
     if a.vocal_live or a.vocal_stem:
         from .vocal_live import VocalLiveOptions
         opt.vocal_live = VocalLiveOptions(stem=a.vocal_stem, formant_k=a.vocal_formant, body_scale=a.vocal_body,
-                                          pitch_cents=a.vocal_pitch, vib_frac=a.vocal_vibrato,
                                           breath_db=a.vocal_breath_db, f0_method=a.vocal_f0)
         opt.vocal_mix_out = a.vocal_mix_out
     try:
