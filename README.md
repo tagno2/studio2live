@@ -51,7 +51,8 @@ python -m arena360 input.wav output.wav
 
 | 옵션 | 기본 | 설명 |
 |---|---|---|
-| `--vocal-live` | | 켜기. 보컬을 AI로 분리(MDX-Net Voc_FT, 처음 실행 때 모델 내려받음)하고 반주 = 믹스 − 보컬 |
+| `--vocal-live` | | 켜기. 보컬을 AI로 분리(Mel-Band RoFormer, 처음 실행 때 약 900 MB 모델 내려받음, CPU에서 곡 길이의 약 3배)하고 반주 = 믹스 − 보컬 |
+| `--vocal-sep-model` | Mel-Band RoFormer | 분리 모델 파일 이름 (audio-separator 모델) |
 | `--vocal-stem` | | 보컬 스템 wav. 주면 분리 대신 사용 (자동으로 켜짐) |
 | `--vocal-formant` | 0.94 | 포먼트 배율 (−6%, 1 = 끔) |
 | `--vocal-body` | 1.5 | 몸통 EQ 배율 (200~500 Hz +3 dB, 0 = 끔) |

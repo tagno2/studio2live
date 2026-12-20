@@ -45,6 +45,8 @@ def main(argv=None):
     g.add_argument("--vocal-live", action="store_true",
                    help="보컬을 AI로 분리해 라이브 질감·숨 처리 후 다시 섞음 (pip install -e .[vocal] 필요)")
     g.add_argument("--vocal-stem", help="보컬 스템 wav. 주면 분리 대신 사용하고 --vocal-live 켜짐")
+    g.add_argument("--vocal-sep-model", help="보컬 분리 모델 (기본 vocals_mel_band_roformer.ckpt, "
+                   "예: model_bs_roformer_ep_368_sdr_12.9628.ckpt, UVR-MDX-NET-Voc_FT.onnx)")
     g.add_argument("--vocal-formant", type=float, default=0.94, help="포먼트 배율 (기본 0.94 = −6%%, 1 = 끔)")
     g.add_argument("--vocal-body", type=float, default=1.5, help="몸통 EQ 배율 (기본 1.5 = 200~500 Hz +3 dB, 0 = 끔)")
     g.add_argument("--vocal-breath-db", type=float, default=2.0, help="기존 숨 증폭 dB (기본 +2, 0 = 끔)")
@@ -62,7 +64,7 @@ def main(argv=None):
                   arena_overrides=json.load(open(a.arena, encoding="utf-8")) if a.arena else {})
     if a.vocal_live or a.vocal_stem:
         from .vocal_live import VocalLiveOptions
-        opt.vocal_live = VocalLiveOptions(stem=a.vocal_stem, formant_k=a.vocal_formant, body_scale=a.vocal_body,
+        opt.vocal_live = VocalLiveOptions(stem=a.vocal_stem, sep_model=a.vocal_sep_model, formant_k=a.vocal_formant, body_scale=a.vocal_body,
                                           breath_db=a.vocal_breath_db, f0_method=a.vocal_f0)
         opt.vocal_mix_out = a.vocal_mix_out
     try:

@@ -1,7 +1,7 @@
 """보컬 실사화 (`--vocal-live`): 스튜디오 보컬을 지금 라이브 창법에 가깝게.
 
 2026-12-17 사용자와 정한 처리 (근거는 Official髭男dism 스튜디오/라이브 4쌍 비교):
-1. 보컬 분리 (separate.py): 스템을 주면 그걸, 아니면 MDX-Net으로 분리. 반주 = 믹스 − 보컬.
+1. 보컬 분리 (separate.py): 스템을 주면 그걸, 아니면 Mel-Band RoFormer로 분리. 반주 = 믹스 − 보컬.
 2. 질감 (texture.py): 포먼트 −6%, 몸통 200~500 Hz +3 dB. 재합성 없음.
 3. 숨 (breath.py): 기존 숨만 +2 dB. 새로 넣지 않음. 숨 후보는 음정 추적(f0.py)·음 나누기(notes.py)로 찾은 음 사이 구간.
 하지 않는 것: 피치(음정 어긋남·비브라토), 스쿱·끝 처짐, 마이크 거리 효과, 숨 섞임·포화, 센 컴프,
@@ -21,6 +21,7 @@ from . import breath, notes as notes_mod, texture
 @dataclass
 class VocalLiveOptions:
     stem: str | None = None        # 보컬 스템 wav (없으면 AI 분리)
+    sep_model: str | None = None   # 분리 모델 파일 이름 (None = separate.MODEL, Mel-Band RoFormer)
     formant_k: float = 0.94        # 포먼트 배율 (1 = 끔)
     body_scale: float = 1.5        # 몸통 EQ 배율 (0 = 끔, 1.5 = 200~500 Hz +3 dB)
     breath_db: float = 2.0         # 기존 숨 증폭 (0 = 끔)
@@ -62,7 +63,10 @@ def process(mix, opt: VocalLiveOptions, log=print, separate=None):
         vocal = sep.load_stem(opt.stem, n)
         log(f"[보컬] 스템 사용: {opt.stem}")
     else:
-        vocal = (separate or sep.separate_vocals)(mix, log=log)
+        if separate is not None:
+            vocal = separate(mix, log=log)
+        else:
+            vocal = sep.separate_vocals(mix, model=opt.sep_model or sep.MODEL, log=log)
     v, rep = process_vocal(vocal, opt, log=log)
     # (믹스 − 보컬) + 처리 보컬 = 믹스 + (처리 보컬 − 보컬). 이 순서로 더해야 효과를 다 끄면 표본 단위로 원본과 같다.
     return mix + (v - vocal), rep

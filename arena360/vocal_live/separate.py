@@ -1,8 +1,10 @@
 """보컬 분리.
 
 2026-12-17 사용자 결정: 보컬 실사화를 켜면 AI 보컬 분리가 기본, 밴드가 보컬 스템을 주면 그걸 쓴다.
-분리 모델은 MDX-Net UVR-MDX-NET-Voc_FT (audio-separator). CPU에서 BS-RoFormer는 곡 길이의 약 15배가
-걸려 기본에서 뺐다. 반주는 따로 받지 않고 `믹스 − 보컬`로 만든다 (__init__.process 참고).
+분리 모델은 Mel-Band RoFormer 보컬 전용(Kim, audio-separator `vocals_mel_band_roformer.ckpt`, 보컬 SDR 12.6 dB).
+2026-12-20 사용자 청감: MDX-Net Voc_FT(10.2 dB)·Demucs htdemucs_ft(10.8 dB)는 분리 보컬에 다른 악기가 많이 섞이고,
+Mel-Band RoFormer는 깔끔함 (반주 쪽에 작은 보컬 잔여물은 남음). CPU 4코어에서 곡 길이의 약 3배 걸린다.
+BS-RoFormer(12.1 dB)는 차이가 작고 CPU에서 훨씬 느려 기본으로 안 쓴다. `--vocal-sep-model`로 바꿀 수 있다. 반주는 따로 받지 않고 `믹스 − 보컬`로 만든다 (__init__.process 참고).
 """
 import os
 import tempfile
@@ -12,7 +14,7 @@ from scipy.signal import resample_poly
 
 from ..dsp import FS, load_stereo, write_wav
 
-MODEL = "UVR-MDX-NET-Voc_FT.onnx"
+MODEL = "vocals_mel_band_roformer.ckpt"
 MODEL_DIR = os.path.join(os.path.expanduser("~"), ".cache", "arena360", "separator")
 
 
@@ -42,11 +44,14 @@ def separate_vocals(mix, model=MODEL, model_dir=None, log=print):
     with tempfile.TemporaryDirectory() as tmp:
         src = os.path.join(tmp, "mix.wav")
         write_wav(src, mix)
-        log(f"[보컬 분리] {model} (CPU에서 곡 길이의 1~2배 걸림)")
+        log(f"[보컬 분리] {model} (CPU에서 곡 길이의 약 3배 걸림)")
         sep = Separator(model_file_dir=model_dir, output_dir=tmp, output_format="WAV", log_level=30)
         sep.load_model(model)
-        files = sep.separate(src, custom_output_names={"Vocals": "vocals", "Instrumental": "inst"})
-        path = next(os.path.join(tmp, os.path.basename(f)) for f in files if "vocals" in os.path.basename(f))
+        # 모델마다 스템 이름이 다르다 (Vocals/Instrumental, vocals/other). 보컬 파일 이름을 고정해서 찾는다
+        names = {k: "sep_voc" for k in ("Vocals", "vocals")}
+        names.update({k: "sep_rest" for k in ("Instrumental", "instrumental", "Other", "other")})
+        files = sep.separate(src, custom_output_names=names)
+        path = next(os.path.join(tmp, os.path.basename(f)) for f in files if "sep_voc" in os.path.basename(f))
         v, sr = sf.read(path, always_2d=True)
     v = v.T.astype(np.float64)
     if v.shape[0] == 1:

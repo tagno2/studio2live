@@ -41,8 +41,8 @@
    MagLS 필터는 비인과 성분 때문에 64표본(MAGLS_SHIFT) 지연 후 창을 씌운다. 지연 없이 창을 씌우면 1~1.6 kHz +4 dB,
    3~6 kHz -3 dB로 뒤틀린다 (2026-12-16에 고친 버그). 전환은 f_cut 중심 1옥타브 코사인.
 0. (선택) 보컬 실사화 `arena360/vocal_live/` (`--vocal-live`, 기본 꺼짐, 의존성 `pip install -e .[vocal]`).
-   2026-12-17 사용자와 히게단 스튜디오/라이브 4쌍 비교·청감으로 정한 값: `separate.py` MDX-Net Voc_FT 분리
-   (CPU에서 BS-RoFormer는 15배 느려 뺌) → `f0.py` torchcrepe + 결정적 가중 디코더 + StoneMask(없으면 YIN) →
+   2026-12-17 사용자와 히게단 스튜디오/라이브 4쌍 비교·청감으로 정한 값: `separate.py` Mel-Band RoFormer(Kim) 분리
+   (2026-12-20 사용자 청감: MDX-Net·Demucs는 분리 보컬에 악기가 많이 섞임, RoFormer는 깔끔. CPU 약 3배 시간. `--vocal-sep-model`) → `f0.py` torchcrepe + 결정적 가중 디코더 + StoneMask(없으면 YIN) →
    `notes.py` 음 나누기 → `texture.py` 포먼트 −6%·몸통 200~500 Hz +3 dB (재합성 없이 이득만. WORLD 재합성은 분리
    보컬에서 기계음, 숨 섞임·포화는 "다른 사람 같다/깨진다"로 뺌) → `breath.py` 기존 숨만 +2 dB.
    피치(음정 어긋남·비브라토)는 2026-12-18 사용자 결정으로 코드에서 뺐다: 분리 보컬만 가변 지연으로 음정을 바꾸면
