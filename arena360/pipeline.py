@@ -145,7 +145,6 @@ def render(mix, opt: Options, log=print):
     # 5) 마스터링
     y = master(out, opt.lufs, opt.true_peak)
     rep = {
-        "venue_model": "ir_file" if opt.ir_file else "arena",
         "arena": arena_rep,
         "vocal_live": vocal_rep,
         "ear_eq_db": {f"{c:.0f}": round(float(v), 1) for c, v in ear_eq.items()} if ear_eq else None,

@@ -3,7 +3,7 @@
 밴드 스튜디오 스테레오 믹스 wav를 15,000석급 실내 아레나(KSPO돔급) 플로어 중앙 좌석에서 듣는
 라이브 음원으로 바꿔 헤드폰용 바이노럴 wav로 내보냅니다. 계획: [docs/plan.md](docs/plan.md)
 
-> 초안 단계입니다. 공연장은 실측이 아니라 시뮬레이션이고, HRTF는 단순 구형 머리 모델입니다.
+> 공연장은 실측이 아니라 시뮬레이션이고, HRTF는 Neumann KU100 더미헤드 실측 데이터입니다.
 
 ## 설치
 
@@ -144,7 +144,7 @@ studio2live/
 ├─ docs/                     계획 문서(plan.md), 아레나 평면·단면 그림(svg)
 ├─ CLAUDE.md                 확정 결정과 작업 규칙
 ├─ pyproject.toml            패키지 정의 (pip install -e .[dev])
-└─ requirements.txt          Colab용 의존성 목록
+└─ requirements.txt          Colab용 의존성 목록 (보컬 실사화는 pip install -e .[vocal] 추가)
 ```
 
 HRTF 파일(~/.cache/arena360)과 wav 음원은 저장소에 넣지 않습니다.

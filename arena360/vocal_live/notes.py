@@ -1,4 +1,4 @@
-"""음 단위 나누기와 음별 특징 (비교 측정 vocal_compare.py와 같은 규칙).
+"""음 단위 나누기.
 
 - 유성 구간 안에서 앞뒤 50 ms 중앙값이 80센트 넘게 바뀌면 새 음, 100 ms 미만은 버림.
 """
@@ -13,11 +13,6 @@ FR = 100.0          # 프레임/초 (f0.HOP = 10 ms)
 class Note:
     s: int              # 시작 프레임
     e: int              # 끝 프레임 (미포함)
-    pitch: float        # 안정 음정 (센트, A4=440 Hz 기준 상대)
-
-    @property
-    def dur(self):
-        return (self.e - self.s) / FR
 
 
 def hz_to_cents(f0):
@@ -48,9 +43,6 @@ def segment(f0, voiced, min_len=10):
         cuts.append(j)
         for s, e in zip(cuts[:-1], cuts[1:]):
             if e - s >= min_len:
-                seg = c[s:e]
-                L = e - s
-                mid = seg[L // 4: L - L // 4] if L >= 8 else seg
-                notes.append(Note(s, e, float(np.median(mid))))
+                notes.append(Note(s, e))
         i = j
     return notes
