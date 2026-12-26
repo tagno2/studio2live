@@ -160,7 +160,7 @@ def pa_process(mix, width=1.0, voicing="auto", log=None):
     x = x / (np.max(np.abs(x)) + 1e-12) * 0.5
     eq = [
         rbj("hp", 28, 0.7),
-        rbj("lowshelf", 90, 0.7, 3.5),     # 서브 어레이 바닥감
+        # 90 Hz +3.5 dB 쉘프는 2026-12-18에 뺌: 서브·잔향·좌석 EQ 쉘프와 겹쳐 킥이 과했음
         # 300 Hz 부근 저중역 정리는 곡별 보이싱(lowmid_cut)이 맡는다 (2026-12-17, 고정 -1.5 dB와 이중 감쇠 방지)
         rbj("peak", 3200, 0.9, 1.5),       # 존재감
         rbj("highshelf", 12000, 0.7, -1.0),
