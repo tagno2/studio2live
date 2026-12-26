@@ -19,10 +19,10 @@
 - 마스터: -14 LUFS ±0.5, -1 dBTP 이하.
 
 ## 처리 단계와 모듈
-1. PA 처리 `arena360/pa.py`: 곡별 라이브 보이싱(`--voicing auto`, 2026-12-17 사용자 승인 A안: 입력 M/S 스펙트럼으로
-   보컬 3 kHz 부스트 0~4 dB·300 Hz 감쇠 0~3 dB·좌우 기타 3 kHz 비켜 주기 0~2 dB를 규칙으로 정함. 2026-12-17 사용자 승인 B안:
+1. PA 처리 `arena360/pa.py`: 곡별 라이브 보이싱(`--voicing auto`, 2026-12-17 사용자 승인: 입력 M/S 스펙트럼으로
+   보컬 3 kHz 부스트 0~4 dB·300 Hz 감쇠 0~3 dB·좌우 기타 3 kHz 비켜 주기 0~2 dB를 규칙으로 정함. 2026-12-17 사용자 승인:
    `auto`는 보컬 활동도(1~4 kHz 에너지 중 가운데 성분 비율, 절대 문턱 0.22~0.38, `pa.vocal_activity`)에 따라 보컬 부스트·기타
-   비켜 주기를 시간에 따라 건다(사이드체인식). 곡 안 백분위 정규화는 보컬 없는 구간도 켜서(MMW 92%) 버림. `static`은 A안 고정값) → M/S 폭(기본 1.0,
+   비켜 주기를 시간에 따라 건다(사이드체인식). 곡 안 백분위 정규화는 보컬 없는 구간도 켜서(MMW 92%) 버림. `static`은 같은 값을 곡 내내 고정) → M/S 폭(기본 1.0,
    2026-12-17 0.75에서 올림: 중앙 좌석은 좌우를 다 듣고 밴드 믹스는 기타가 좌우 성분에 많음) → 고정 보이싱 EQ → 버스 컴프레서.
    실제 공연처럼 시스템 튜닝은 곡과 무관하게 고정, 보이싱·폭은 FOH 쪽(곡별) 처리로 본다
 2. 공연장 음향: `geometry.py` 파라메트릭 3D 원형 볼 메시(KSPO돔급, 2026-12-17 확정) → `ism.py` 2차 이미지 소스 +
@@ -60,12 +60,12 @@ IR을 먼저 바이노럴(BRIR)로 디코딩한 뒤 곡을 컨볼루션한다(�
 pip install -e .[dev]
 python -m arena360.testsignal mix.wav --seconds 12   # 합성 테스트 음원
 python -m arena360 mix.wav out.wav                   # 변환
-python -m pytest -q                                  # 약 1~2분
+python -m pytest -q                                  # 4코어에서 약 3분
 ```
 - 같은 `--seed`면 같은 결과가 나와야 한다 (회귀 테스트 전제). 난수는 `pipeline.render`의 rng 하나로만 뽑는다.
 - `tests/test_raytrace.py::test_arena_irs_shape_symmetry_and_decay`가 계획의 검증 기준(500 Hz RT60 목표 ±10%)을 검사한다. 잔향 모델을 바꾸면 이 테스트를 먼저 본다.
 
-## 아직 안 한 것 (초안 이후 작업)
+## 아직 안 한 것
 - MagLS 확산음장 공분산 보정(Zaunschirm 2018)은 아직 안 함. 개인 HRTF 선택 기능 없음(`--hrtf 경로`로 SOFA 지정은 가능).
 - pyroomacoustics RT60 교차 확인, 레퍼런스 라이브 음원과 스펙트럼·IACC 비교.
 - 사이드 행(측면 객석용 라인어레이)·필(front fill) 스피커는 아직 없음.

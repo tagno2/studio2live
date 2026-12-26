@@ -1,6 +1,5 @@
 """보컬 실사화 (arena360.vocal_live) 테스트. 피치 처리는 2026-12-18 사용자 결정으로 뺐다. 분리 모델·torch 없이 돈다 (분리 함수 대체, YIN 음정 추적)."""
 import numpy as np
-import pytest
 
 from arena360.dsp import FS
 from arena360.vocal_live import VocalLiveOptions, process, process_vocal
@@ -94,8 +93,7 @@ def test_breath_boost_only_in_gaps():
     assert gain_gap > 4.0 and abs(gain_note) < 0.1
 
 
-@pytest.mark.parametrize("bad", [3])
-def test_stem_length_matches_mix(tmp_path, bad):
+def test_stem_length_matches_mix(tmp_path):
     from arena360.dsp import write_wav
     from arena360.vocal_live.separate import load_stem
     p = tmp_path / "v.wav"

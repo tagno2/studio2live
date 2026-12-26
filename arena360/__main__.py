@@ -22,7 +22,6 @@ def main(argv=None):
                          "3 kHz를 비켜 줌 (기본, 사이드체인 방식), static = 분석한 값을 곡 내내 고정, off = 안 함")
     ap.add_argument("--crowd", action="store_true",
                     help="관객 환호·박수 켜기 (기본 꺼짐: 2026-12-15 사용자 결정, 합성 환호가 기계음처럼 들림)")
-    ap.add_argument("--no-crowd", action="store_true", help=argparse.SUPPRESS)   # 예전 옵션 호환 (기본이 꺼짐)
     ap.add_argument("--crowd-file", help="환호·박수 녹음 wav (상업 이용이 확인된 소재만). 주면 관객 켜짐")
     ap.add_argument("--crowd-db", type=float, default=-6.0, help="곡 끝 환호 레벨, 곡 RMS 대비 dB (기본 -6)")
     ap.add_argument("--pre", type=float, help="곡 시작 전 구간 초 (기본: 관객 켜면 4, 끄면 0.5)")
@@ -54,7 +53,7 @@ def main(argv=None):
     g.add_argument("--vocal-mix-out", help="보컬 실사화만 한 스테레오 믹스(공연장 처리 전)를 이 경로에 저장")
     a = ap.parse_args(argv)
 
-    crowd = (a.crowd or bool(a.crowd_file)) and not a.no_crowd
+    crowd = a.crowd or bool(a.crowd_file)
     pre = a.pre if a.pre is not None else (4.0 if crowd else 0.5)
     post = a.post if a.post is not None else (8.0 if crowd else 4.0)
     opt = Options(rt60=a.rt60, wet=a.wet, width=a.width, voicing=a.voicing, crowd=crowd, crowd_db=a.crowd_db,
