@@ -44,26 +44,21 @@ python -m arena360 input.wav output.wav
 | `--hrtf` | ku100 | `ku100` = Neumann KU100 더미헤드 실측 HRTF + MagLS(처음 실행 때 약 3.4 MB 내려받음), `sphere` = 구형 머리 모델, 또는 SOFA 파일 경로 |
 | `--seed` | 7 | 같은 시드면 같은 결과 |
 
-### 보컬 실사화 (선택, `pip install -e .[vocal]`)
-
-스튜디오 보컬을 지금 라이브 창법(허스키하고 소리 위치가 내려온 목소리, 들리는 숨)에
-가깝게 바꾼 뒤 공연장 처리로 넘긴다. 피치(음정 어긋남·비브라토)는 넣지 않는다: 분리 보컬만 음정을 바꾸면 반주에 남은 보컬 잔여물과 겹쳐 꿀렁거렸다(2026-12-18 사용자 결정으로 뺌). 기본값은 Official髭男dism 스튜디오/라이브 음원 4쌍 비교와 청감 매칭으로 정했다.
-
-| 옵션 | 기본 | 설명 |
-|---|---|---|
-| `--vocal-live` | | 켜기. 보컬을 AI로 분리(Mel-Band RoFormer, 처음 실행 때 약 900 MB 모델 내려받음, CPU에서 곡 길이의 약 3배)하고 반주 = 믹스 − 보컬 |
-| `--vocal-sep-model` | Mel-Band RoFormer | 분리 모델 파일 이름 (audio-separator 모델) |
-| `--vocal-stem` | | 보컬 스템 wav. 주면 분리 대신 사용 (자동으로 켜짐) |
-| `--vocal-formant` | 0.94 | 포먼트 배율 (−6%, 1 = 끔) |
-| `--vocal-body` | 1.5 | 몸통 EQ 배율 (200~500 Hz +3 dB, 0 = 끔) |
-| `--vocal-breath-db` | 2 | 원래 있는 숨만 키움(dB). 숨을 새로 넣지는 않음 |
-| `--vocal-mix-out` | | 보컬 실사화만 한 믹스(공연장 처리 전)를 저장 |
-
 합성 테스트 음원으로 바로 해 보기:
 
 ```bash
 python -m arena360.testsignal mix.wav --seconds 12
 python -m arena360 mix.wav out.wav
+```
+
+### 보컬 분리 (단독 도구, 활용은 추후 검토)
+
+변환 과정에는 쓰지 않습니다. Mel-Band RoFormer로 믹스에서 보컬을 떼어 내고, 반주는 믹스 − 보컬로 만듭니다.
+처음 실행할 때 약 900 MB 모델을 내려받고, CPU에서는 곡 길이의 약 3배가 걸립니다.
+
+```bash
+pip install -e .[separate]
+python -m arena360.separate mix.wav vocal.wav --inst inst.wav
 ```
 
 ## 3D 아레나 모델
@@ -126,7 +121,6 @@ studio2live/
 ├─ arena360/                 변환 패키지 (처리 순서대로)
 │  ├─ __main__.py            CLI: python -m arena360 in.wav out.wav
 │  ├─ pipeline.py            전체 순서를 묶음: PA → 공연장 → 관객 → 바이노럴 → 마스터
-│  ├─ vocal_live/            0단계(선택) 보컬 실사화: 분리, 질감, 숨(음정 추적·음 나누기로 숨 구간 찾기)
 │  ├─ pa.py                  1단계 PA 처리: 곡별 보이싱(보컬 연동), 스테레오 폭, EQ, 컴프레서
 │  ├─ geometry.py            2단계 공연장 형상: 파라메트릭 3D 원형 볼 메시, 면별 재질, 지붕 흡음 보정
 │  ├─ ism.py                 2단계 초기 반사: 이미지 소스법 2차
@@ -139,12 +133,13 @@ studio2live/
 │  ├─ master.py              5단계 마스터링: -14 LUFS, -1 dBTP
 │  ├─ dsp.py                 공통 DSP: 필터, wav 입출력
 │  ├─ analysis.py            검증 지표: RT60, C80, IACC
-│  └─ testsignal.py          저작권 없는 합성 테스트 음원
+│  ├─ testsignal.py          저작권 없는 합성 테스트 음원
+│  └─ separate.py            보컬 분리 단독 도구 (변환에는 안 씀, 활용은 추후 검토)
 ├─ tests/                    pytest (모듈별 test_*.py, boxroom.py = 직육면체 해석해 기준값)
 ├─ docs/                     계획 문서(plan.md), 아레나 평면·단면 그림(svg)
 ├─ CLAUDE.md                 확정 결정과 작업 규칙
 ├─ pyproject.toml            패키지 정의 (pip install -e .[dev])
-└─ requirements.txt          Colab용 의존성 목록 (보컬 실사화는 pip install -e .[vocal] 추가)
+└─ requirements.txt          Colab용 의존성 목록
 ```
 
 HRTF 파일(~/.cache/arena360)과 wav 음원은 저장소에 넣지 않습니다.
